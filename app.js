@@ -71,7 +71,7 @@ function yearView() {
       seasonChart(weeks.map((w, i) => ({ plan: plannedMi(span(w.start, 7)), run: actualMi(span(w.start, 7)), race: w.race, label: `Week ${w.n}, ${fmt(w.start)}`, month: (i === 0 || w.start.slice(5, 7) !== weeks[i - 1].start.slice(5, 7)) && fmt(w.start, { month: 'short' }) })), here ? here.n - 1 : -1, (i) => go('week', weeks[i].start))),
     eff.length > 2 && h('section', { class: 'card' }, h('h2', {}, 'Easy-run efficiency'), h('p', { class: 'small soft' }, 'Meters covered per heartbeat on easy runs, by week. A rising line usually means better aerobic fitness, though heat and hills pull it down.'),
       lineChart({ xs: eff.map((e) => e[0]), xFmt: (v, long) => (long ? `Week ${v}` : `Wk ${v}`), xTicks: eff.map((e) => e[0]).filter((v, i, x) => i % Math.ceil(x.length / 8) === 0), dots: eff.length < 30, label: 'Meters per heartbeat on easy runs by week', panels: [{ name: 'Meters per beat', ys: eff.map((e) => e[1]), fmt: (v) => v.toFixed(2), minSpan: 0.12, h: 120 }] })),
-    h('section', { class: 'card' }, h('h2', {}, 'Races and checkpoints'), h('ul', { class: 'dates' }, all.filter((d) => S.days[d]?.type === 'race').map((d) => h('li', {}, h('a', { href: link('day', d) }, h('span', { class: 'when' }, fmt(d)), h('span', { class: 'grow' }, planDay(d).what, S.days[d].optional ? null : sessionNote(d) && h('div', {}, sessionNote(d))), h('span', { class: 'soft small' }, d > today() ? `${daysBetween(today(), d)} days` : '')))))),
+    h('section', { class: 'card' }, h('h2', {}, 'Races and checkpoints'), h('ul', { class: 'dates' }, all.filter((d) => S.days[d]?.type === 'race').map((d) => h('li', {}, h('a', { href: link('day', d) }, h('span', { class: 'when' }, fmt(d)), h('span', { class: 'grow' }, planDay(d).what, goalFor(d) && h('div', { class: 'small soft' }, goalText(goalFor(d))), S.days[d].optional ? null : sessionNote(d) && h('div', {}, sessionNote(d))), h('span', { class: 'soft small' }, d > today() ? `${daysBetween(today(), d)} days` : '')))))),
     h('details', { class: 'card' }, h('summary', {}, h('h2', {}, 'All weeks')), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Week'), h('th', { class: 'n' }, 'Plan'), h('th', { class: 'n' }, 'Run'), h('th', {}, 'Key sessions'))),
       h('tbody', {}, weeks.map((w) => { const d = span(w.start, 7); return h('tr', {}, h('td', {}, h('a', { href: link('week', w.start) }, `${w.n}. ${fmt(w.start)}`), h('div', { class: 'small soft' }, w.phase)), h('td', { class: 'n' }, n1(plannedMi(d))), h('td', { class: 'n' }, d.some(recorded) ? n1(actualMi(d)) : ''), h('td', { class: 'small' }, w.main, w.second && h('br'), w.second)); }))))];
 }
@@ -150,7 +150,7 @@ function planCard(date) {
   return h('section', { class: `card plan t-${planType(date)}` }, h('div', { class: 'small soft' }, TYPE[planType(date)]), h('h2', {}, p.what),
     z?.zone ? h('p', {}, `Target ${range(z)}. `, S.zones[z.zone]?.derived && h('span', { class: 'soft small' }, 'Scaled from your 5K effort, since the plan does not list this pace.'))
       : z?.type !== 'race' && z?.type !== 'rest' && easy && !z?.hills ? h('p', {}, `Easy pace ${range(z?.lo ? z : easy)}${easy.maxHr ? `, under about ${easy.maxHr} bpm` : ''}.`) : null,
-    check && h('p', {}, h('b', {}, 'Goal: '), check.goal), h('div', {}, sessionNote(date), easyNote(date)),
+    goalFor(date) && h('p', {}, h('b', {}, 'Goals: '), goalText(goalFor(date))), check?.goal && h('p', {}, check.goal), h('div', {}, sessionNote(date), easyNote(date)),
     reps && h('table', { class: 'reps' }, h('thead', {}, h('tr', {}, h('th', {}, reps.length > 1 ? 'Rep' : 'Block'), h('th', { class: 'n' }, 'Distance'), h('th', { class: 'n' }, 'Time'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, 'Heart rate'))),
       h('tbody', {}, reps.map((r, i) => h('tr', {}, h('td', {}, String(i + 1)), h('td', { class: 'n' }, z.by === 'dist' && z.size < 1600 || z.size === 2000 ? `${r.m} m` : `${(r.m / MI).toFixed(2)} mi`), h('td', { class: 'n' }, hms(r.sec)), h('td', { class: 'n' }, mmss(r.pace)), h('td', { class: 'n' }, r.hr || '–'))))),
     reps && h('p', { class: 'soft small' }, 'These are the fastest stretches of the planned length in the recording, so they can differ a little from your watch laps.'));
@@ -207,11 +207,20 @@ const longDate = (d) => fmt(d, { month: 'short', day: 'numeric', year: 'numeric'
 const miss = (r) => `${r.model > r.sec ? '+' : ''}${pct(r.model / r.sec - 1)}`;
 
 // The spread of likely finish times, for any distance.
+// A, B and C goals for a milestone race, from the model.
+const goalFor = (date) => S.fitness?.goals?.find((g) => g.date === date);
+const goalText = (g) => ['a', 'b', 'c'].map((x) => `${x.toUpperCase()} ${hms(g[x])}`).join(', ');
+const reached = (g) => (g.got == null ? '' : ['a', 'b', 'c'].find((x) => g.got <= g[x])?.toUpperCase() || 'Short of C');
+function goalsCard(f) {
+  return h('section', { class: 'card' }, h('h2', {}, 'Goals'), h('table', { class: 'tight' }, h('thead', {}, h('tr', {}, h('th', {}, 'Race'), ['A', 'B', 'C'].map((x) => h('th', { class: 'n' }, x)))), h('tbody', {}, f.goals.map((g) => h('tr', {}, h('td', {}, g.name, h('div', { class: 'small soft' }, fmt(g.date)), g.got != null && h('div', { class: 'small' }, `Ran ${hms(g.got)}: ${reached(g)}`)), ['a', 'b', 'c'].map((x) => h('td', { class: 'n' }, hms(g[x])))))
+    , h('tr', {}, h('td', {}, 'Lifetime goal'), h('td', { class: 'n', colspan: 3 }, h('b', {}, hms(f.life)))))),
+    h('p', { class: 'small soft' }, `The model gives you a 10% chance of beating A, 25% for B and 50% for C, allowing for missed miles and interruptions. ${f.fixed ? 'They are fixed until your next milestone race, then set again from your fitness at that point.' : `They move with your fitness until the plan starts on ${fmt(S.plan.start)}. After that they stay fixed, and are set again after each milestone race.`}`));
+}
 function oddsCard(f, end, goal) {
   const box = h('div'), pick = h('select', { onchange: () => draw() }, Object.keys(K).reverse().map((k) => h('option', { value: k }, K[k])));
   const draw = () => {
     const k = pick.value, m = METERS[k], now = f.races[k], big = k === 'marathon', curves = [{ name: 'If you raced today', key: 'k-run', ...now }, big && { name: `At ${goal.name}`, cls: 'later', key: 'k-later', ...end }].filter(Boolean);
-    box.replaceChildren(curveChart({ curves, meters: m, marks: big ? [{ sec: goal.marathon, label: `Goal ${hms(goal.marathon)}` }] : [] }),
+    box.replaceChildren(curveChart({ curves, meters: m, marks: big ? [{ sec: goal.marathon, label: `Lifetime goal ${hms(goal.marathon)}` }] : [] }),
       big ? h('p', {}, 'Chance of ', h('b', {}, `${hms(goal.marathon)} or faster`), ': ', h('b', {}, odds(chance(now, m, goal.marathon))), ' if you raced today, ', h('b', {}, odds(chance(end, m, goal.marathon))), ` at ${goal.name}.`) : '');
   };
   draw();
@@ -226,7 +235,7 @@ const on = { done: true, gaps: true };
 const aheadOf = (f) => (on.done && on.gaps ? f.ahead : f.cases?.[on.done ? 'done' : on.gaps ? 'gaps' : 'none'] || f.ahead);
 function assumeBox(f) {
   if (!f.cases) return null;
-  const box = (k, text, sub) => h('label', { class: 'check' }, h('input', { type: 'checkbox', id: `assume-${k}`, checked: on[k], onchange: (e) => { on[k] = e.target.checked; draw(); $(`#assume-${k}`)?.focus(); } }), h('span', {}, text, h('span', { class: 'small soft' }, sub)));
+  const box = (k, text, sub) => h('label', { class: 'toggle' }, h('input', { type: 'checkbox', id: `assume-${k}`, checked: on[k], onchange: (e) => { on[k] = e.target.checked; draw(); $(`#assume-${k}`)?.focus(); } }), h('span', {}, text, h('span', { class: 'small soft' }, sub)));
   return h('fieldset', {}, h('legend', { class: 'small soft' }, 'Allow for'),
     box('done', 'Missed miles', f.done.weeks ? `About ${Math.round(f.done.p * 100)}% of the plan gets run, going by your ${f.done.weeks} full weeks so far` : `About ${Math.round(f.done.p * 100)}% of the plan gets run, a guess until there are weeks to learn from`),
     box('gaps', 'Interruptions like past ones', `About ${Math.round(f.gaps.perYear)} a year, when mileage falls by half or more for a week or longer`));
@@ -240,7 +249,7 @@ function partsCard(f, goal) {
 function whatIfCard(f, goal) {
   const cls = ['', 'later', 'q', 'r'], key = ['k-run', 'k-later', 'k-quality', 'k-race'], rows = f.whatIf, name = (w) => (w.planned ? `Your plan (${w.average})` : `${w.average} miles`), m = METERS.marathon;
   return h('section', { class: 'card' }, h('h2', {}, 'What if you ran more?'), h('p', { class: 'small soft' }, 'Your plan scaled up or down to average this many miles a week, always allowing for missed miles and interruptions. The plan itself does not change.'),
-    curveChart({ curves: rows.map((w, i) => ({ name: name(w), cls: cls[i], key: key[i], mix: w.mix })), meters: m, marks: [{ sec: goal.marathon, label: `Goal ${hms(goal.marathon)}` }] }),
+    curveChart({ curves: rows.map((w, i) => ({ name: name(w), cls: cls[i], key: key[i], mix: w.mix })), meters: m, marks: [{ sec: goal.marathon, label: `Lifetime goal ${hms(goal.marathon)}` }] }),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Weekly average'), h('th', { class: 'n' }, goal.name), h('th', { class: 'n' }, '80% range'), h('th', { class: 'n' }, `Chance of ${hms(goal.marathon)}`))), h('tbody', {}, rows.map((w) => h('tr', {}, h('td', {}, name(w)), h('td', { class: 'n' }, h('b', {}, hms(w.sec))), h('td', { class: 'n' }, `${hms(w.lo)} to ${hms(w.hi)}`), h('td', { class: 'n' }, odds(w.chance)))))),
     h('p', { class: 'small soft' }, 'Read the higher rows as the model’s assumptions, not evidence: your history has nothing close to them. It also assumes higher mileage brings no more injuries, which is probably too kind.'));
 }
@@ -274,24 +283,22 @@ function lookbackCard(f) {
 }
 function fitnessView() {
   const f = S.fitness;
-  if (!f?.races.marathon.sd || !f.parts || !f.ahead.length) return [h('h1', {}, 'Fitness'), h('p', { class: 'soft' }, 'The estimate appears after the next Garmin sync.')];
-  const now = f.races.marathon, ahead = aheadOf(f), end = ahead.at(-1), goal = f.target.at(-1), t = today(), i = f.target.findIndex((x) => x.date > t), a = f.target[i - 1], b = f.target[i];
-  const due = i > 0 ? a.marathon + (daysBetween(a.date, t) / daysBetween(a.date, b.date)) * (b.marathon - a.marathon) : i === 0 ? f.target[0].marathon : goal.marathon, gap = Math.round(now.sec - due);
+  if (!f?.races.marathon.sd || !f.parts || !f.ahead.length || !f.goals) return [h('h1', {}, 'Fitness'), h('p', { class: 'soft' }, 'The estimate appears after the next Garmin sync.')];
+  const now = f.races.marathon, ahead = aheadOf(f), end = ahead.at(-1), goal = { name: f.target.at(-1).name, date: f.target.at(-1).date, marathon: f.life }, t = today(), i = f.target.findIndex((x) => x.date > t), a = f.target[i - 1], b = f.target[i], next = f.goals.find((g) => g.date >= t);
+  const due = i > 0 && f.fixed ? a.marathon + (daysBetween(a.date, t) / daysBetween(a.date, b.date)) * (b.marathon - a.marathon) : null, gap = Math.round(now.sec - due);
   const scale = Object.values(S.paces?.weeks || {}).at(-1)?.scale || 1, names = Object.keys(S.base).filter((n) => S.zones[n]);
   const back = lookbackCard(f);
   return [h('h1', {}, 'Fitness'), h('p', { class: 'soft small' }, `From your runs up to ${fmt(f.asOf)}`),
     h('div', { class: 'tiles' }, tile('Marathon shape today', hms(now.sec), `80% range ${hms(now.lo)} to ${hms(now.hi)}`),
-      tile(i === 0 ? 'Target at the start' : 'Target today', hms(due), gap <= 0 ? `You are ${mmss(-gap)} ahead` : `You are ${mmss(gap)} behind`),
-      tile(`Projected for ${goal.name}`, hms(end.sec), `80% range ${hms(end.lo)} to ${hms(end.hi)}`), tile('Goal', hms(goal.marathon), `${odds(chance(end, METERS.marathon, goal.marathon))} chance on this path`)),
-    h('section', { class: 'card' }, h('h2', {}, 'Path to the goal'), assumeBox(f), trajectoryChart({ target: f.target, actual: f.actual, ahead, hits: f.hits, from: f.actual[0].date < f.target[0].date ? f.actual[0].date : f.target[0].date, to: goal.date }),
+      next && tile(`Next: ${next.name}`, hms(next.c), `C goal, ${fmt(next.date)}. B ${hms(next.b)}, A ${hms(next.a)}`),
+      tile(`Projected for ${goal.name}`, hms(end.sec), `80% range ${hms(end.lo)} to ${hms(end.hi)}`), tile('Lifetime goal', hms(goal.marathon), `${odds(chance(end, METERS.marathon, goal.marathon))} chance on this path`)),
+    h('section', { class: 'card' }, h('h2', {}, `Path to ${goal.name}`), due && h('p', {}, Math.abs(gap) < 15 ? 'You are right on the path to your C goals.' : `You are ${mmss(Math.abs(gap))} ${gap < 0 ? 'ahead of' : 'behind'} the path to your C goals.`), assumeBox(f), trajectoryChart({ target: f.target, life: f.life, actual: f.actual, ahead, hits: f.hits, from: f.actual[0].date < f.target[0].date ? f.actual[0].date : f.target[0].date, to: goal.date }),
       h('p', { class: 'small soft' }, `The projection simulates hundreds of versions of your season${on.done && on.gaps ? '' : on.done || on.gaps ? '. One assumption is switched off, so this is kinder than your history' : '. With both assumptions switched off, this is your plan run perfectly'}. Race-day variation and how much you gain from training always count. You haven't trained a year at this mileage before, so the later months rest partly on assumptions.`)),
-    oddsCard(f, end, goal), partsCard(f, goal), whatIfCard(f, goal),
+    goalsCard(f), oddsCard(f, end, goal), partsCard(f, goal), whatIfCard(f, goal),
     h('section', { class: 'card' }, h('h2', {}, 'Race predictions today'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Race'), h('th', { class: 'n' }, 'Time'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, '80% range'))),
       h('tbody', {}, Object.entries(f.races).map(([k, r]) => h('tr', {}, h('td', {}, K[k]), h('td', { class: 'n' }, h('b', {}, hms(r.sec))), h('td', { class: 'n' }, mmss(r.sec / (METERS[k] / MI))), h('td', { class: 'n' }, `${hms(r.lo)} to ${hms(r.hi)}`))))), h('p', { class: 'small soft' }, 'For a flat course in cool weather.')),
     h('section', { class: 'card' }, h('h2', {}, 'Training paces this week'), h('p', { class: 'small soft' }, scale === 1 ? 'These are the paces in your plan. They move each Monday as your fitness changes, by at most 1% a week. Going more than 3% faster takes an all-out effort to back it up.' : `${pct(Math.abs(1 - scale))} ${scale < 1 ? 'faster' : 'slower'} than the plan started with. They move each Monday, by at most 1% a week.`),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Pace'), h('th', { class: 'n' }, 'Now'), h('th', { class: 'n' }, 'In the plan'))), h('tbody', {}, names.map((n) => h('tr', {}, h('td', {}, n), h('td', { class: 'n' }, h('b', {}, `${mmss(S.zones[n].lo)} to ${mmss(S.zones[n].hi)}`)), h('td', { class: 'n soft' }, `${mmss(S.base[n].lo)} to ${mmss(S.base[n].hi)}`)))))),
-    h('section', { class: 'card' }, h('h2', {}, 'Target path'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Checkpoint'), h('th', { class: 'n' }, 'Target'), h('th', { class: 'n' }, 'Worth, as a marathon'))), h('tbody', {}, f.target.map((g) => h('tr', {}, h('td', {}, g.name, h('div', { class: 'small soft' }, fmt(g.date))), h('td', { class: 'n' }, hms(g.sec)), h('td', { class: 'n' }, hms(g.marathon)))))),
-      h('p', { class: 'small soft' }, 'Uses standard race equivalents. Your own marathons have run a little slower than those, and your estimate above allows for it.')),
     back.card,
     h('section', { class: 'card' }, h('h2', {}, 'How far ahead can it see?'), h('p', { class: 'small soft' }, 'Past races forecast from earlier dates, given the miles you then ran.'),
       h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Weeks ahead'), h('th', { class: 'n' }, 'Average miss'), h('th', { class: 'n' }, 'If it assumed no change'), h('th', { class: 'n' }, 'Inside 80% range'))), h('tbody', {}, f.lead.map((x) => h('tr', {}, h('td', {}, String(x.weeks)), h('td', { class: 'n' }, h('b', {}, pct(x.miss))), h('td', { class: 'n' }, pct(x.still)), h('td', { class: 'n' }, `${x.in80} of ${x.n}`)))))),
@@ -308,8 +315,8 @@ function guideView() {
   return [h('h1', {}, 'Guide'),
     h('section', { class: 'card' }, h('h2', {}, 'Paces'), h('table', {}, h('tbody', {}, S.plan.paces.map(([a, b, c]) => h('tr', {}, h('td', {}, h('b', {}, a), h('br'), S.zones[a] ? `${mmss(S.zones[a].lo)} to ${mmss(S.zones[a].hi)}` : b), h('td', { class: 'small' }, c))), derived.map((z) => h('tr', {}, h('td', {}, h('b', {}, z.name), h('br'), `${mmss(z.lo)} to ${mmss(z.hi)}`), h('td', { class: 'small' }, 'Scaled from your 5K effort.')))))),
     h('section', { class: 'card' }, h('h2', {}, 'Checkpoints'), S.plan.checkpoints.map((c) => {
-      const v = S.log.checkpoints[c.id] || {};
-      return h('div', { class: 'check' }, h('b', {}, c.name), h('a', { href: link('week', S.plan.weeks[c.week - 1].start) }, `Week ${c.week}`), h('div', { class: 'small' }, c.goal), h('div', { class: 'fields' },
+      const v = S.log.checkpoints[c.id] || {}, w = S.plan.weeks[c.week - 1], g = S.fitness?.goals?.find((x) => x.date >= w.start && x.date <= addDays(w.start, 6)), cim = !g && S.fitness?.goals?.at(-1);
+      return h('div', { class: 'check' }, h('b', {}, c.name), h('a', { href: link('week', S.plan.weeks[c.week - 1].start) }, `Week ${c.week}`), h('div', { class: 'small' }, g && `${goalText(g)}. `, c.goal, cim && ` ${['a', 'b', 'c'].map((x) => `${x.toUpperCase()} ${mmss(cim[x] / (METERS.marathon / MI))}`).join(', ')} a mile.`), h('div', { class: 'fields' },
         h('label', {}, 'Result', h('input', { maxlength: 60, value: v.result ?? '', onchange: (e) => queue('checkpoints', c.id, { result: e.target.value }) })),
         h('label', {}, 'Outcome', h('select', { onchange: (e) => queue('checkpoints', c.id, { outcome: e.target.value }) }, [['', 'Not yet'], ['hit', 'Hit'], ['missed', 'Missed']].map(([a, b]) => h('option', { value: a, selected: (v.outcome || '') === a }, b))))));
     })),
