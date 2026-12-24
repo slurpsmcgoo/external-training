@@ -82,6 +82,7 @@ export async function importLog(d) {
 
 // ---- loading -------------------------------------------------------------
 async function loadRuns() {
+  history = null;
   const [{ data }, fit, book] = await Promise.all(['data/runs.json', 'data/fitness.json', 'data/paces.json'].map((f, i) => readFile(f).catch(orElse(i ? null : {}))));
   Object.assign(S, { fitness: fit.data, paces: book.data, base: data.base || {}, runs: data.runs || [], sessions: data.sessions || {}, days: data.days || {}, zones: data.zones || {}, byDate: {}, runById: {} });
   for (const r of S.runs) { (S.byDate[r.date] ||= []).push(r); S.runById[r.id] = r; }
@@ -97,6 +98,13 @@ export async function load() {
   S.branch = repo.default_branch; S.isPublic = !repo.private;
   const [p, l] = await Promise.all([readFile('plan.json'), readFile('log.json').catch(orElse({})), loadRuns(), loadSync()]);
   S.plan = p.data; S.log = merge(norm(l.data), S.pend);
+}
+// What the model said over time: the record kept at each sync, and what today's
+// model would have said before the record began.
+let history = null;
+export function lookback() {
+  history ||= Promise.all(['data/predictions.json', 'data/replay.json'].map((f) => readFile(f).catch(orElse({ days: [] })))).then(([a, b]) => ({ log: a.data, re: b.data }), (e) => { history = null; throw e; });
+  return history;
 }
 export function detail(id) {
   if (!S.detail.has(id)) S.detail.set(id, readFile(`data/detail/${id}.json`).then((f) => f.data, (e) => { S.detail.delete(id); if (e.status === 404) return null; throw e; }));

@@ -45,3 +45,20 @@ export function say(msg, hold) {
   clearTimeout(timer); $('#status').textContent = msg;
   if (!hold) timer = setTimeout(() => ($('#status').textContent = ''), 3500);
 }
+
+// Race formulas from Daniels and Gilbert, and the normal curve, matching the
+// model in the data repo. Predictions arrive as a VDOT mean and spread.
+export const METERS = { '5K': 5000, '10K': 10000, '10 mi': 16093.44, half: 21097.5, marathon: 42195 };
+export function vdot(meters, sec) {
+  const min = sec / 60, v = meters / min;
+  return (-4.6 + 0.182258 * v + 0.000104 * v * v) / (0.8 + 0.1894393 * Math.exp(-0.012778 * min) + 0.2989558 * Math.exp(-0.1932605 * min));
+}
+export function raceTime(f, meters) {
+  let lo = meters / 500 * 60, hi = meters / 100 * 60;
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (vdot(meters, m) > f) lo = m; else hi = m; }
+  return hi;
+}
+const cdf = (z) => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), p = 0.3989422804 * Math.exp((-z * z) / 2) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return z > 0 ? 1 - p : p; };
+// Chance of this time or faster.
+export const chance = ({ f, sd }, meters, sec) => 1 - cdf((vdot(meters, sec) - f) / sd);
+export const odds = (p) => (p < 0.01 ? 'under 1%' : p > 0.99 ? 'over 99%' : `${Math.round(p * 100)}%`);

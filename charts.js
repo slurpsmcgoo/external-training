@@ -1,6 +1,6 @@
 // SVG charts. Each has a hover or focus readout, and a table elsewhere on the
 // page holds the same numbers.
-import { daysBetween, fmt, h, hms, svg, n1 } from './lib.js';
+import { chance, daysBetween, fmt, h, hms, odds, raceTime, svg, n1 } from './lib.js';
 
 const width = (max) => Math.min(document.documentElement.clientWidth - 32, max);
 const ticks = (lo, hi, n) => {
@@ -77,12 +77,13 @@ export function lineChart({ xs, xFmt, xTicks, panels, spans = [], dots, label })
 // leads. Faster is higher.
 export function trajectoryChart({ target, actual, ahead, hits, from, to }) {
   const W = width(896), H = W < 500 ? 280 : 340, L = 44, R = 12, T = 12, B = H - 24, days = daysBetween(from, to), X = (d) => L + (daysBetween(from, d) / days) * (W - L - R);
-  const all = [...target.map((x) => x.marathon), ...actual.map((x) => x.sec), ...ahead.flatMap((x) => [x.lo, x.hi])], lo = Math.floor(Math.min(...all) / 300) * 300, hi = Math.ceil(Math.max(...all) / 300) * 300, Y = (s) => T + ((s - lo) / (hi - lo)) * (B - T);
+  const all = [...target.map((x) => x.marathon), ...actual.map((x) => x.sec), ...ahead.flatMap((x) => [x.q[0], x.q[3]])], lo = Math.floor(Math.min(...all) / 300) * 300, hi = Math.ceil(Math.max(...all) / 300) * 300, Y = (s) => T + ((s - lo) / (hi - lo)) * (B - T);
   const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Estimated marathon time by date: target, actual and projected. The tables below have the same numbers.' });
   for (let s = lo; s <= hi; s += (hi - lo) > 2400 ? 600 : 300) g.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: Y(s), y2: Y(s) }), svg('text', { x: L - 6, y: Y(s) + 4, 'text-anchor': 'end' }, hms(s).slice(0, 4)));
   let lastX = -99; for (let d = from.slice(0, 7) + '-01'; d <= to;) { const x = X(d); if (x >= L && x - lastX > 40 && x < W - 24) { g.append(svg('text', { x, y: H - 5 }, fmt(d, { month: 'short' }))); lastX = x; } const n = new Date(d + 'T00:00:00Z'); n.setUTCMonth(n.getUTCMonth() + 1); d = n.toISOString().slice(0, 10); }
   const path = (pts) => pts.map(([d, s], i) => `${i ? 'L' : 'M'}${X(d).toFixed(1)} ${Y(s).toFixed(1)}`).join('');
-  g.append(svg('path', { class: 'fan', d: path(ahead.map((x) => [x.date, x.lo])) + path([...ahead].reverse().map((x) => [x.date, x.hi])).replace('M', 'L') + 'z' }));
+  for (const [a, b] of [[(x) => x.q[0], (x) => x.q[3]], [(x) => x.lo, (x) => x.hi], [(x) => x.q[1], (x) => x.q[2]]]) // 95%, 80% and 50%, darker toward the middle
+    g.append(svg('path', { class: 'fan', d: path(ahead.map((x) => [x.date, a(x)])) + path([...ahead].reverse().map((x) => [x.date, b(x)])).replace('M', 'L') + 'z' }));
   g.append(svg('path', { class: 'line goal', d: path(target.map((x) => [x.date, x.marathon])) }), svg('path', { class: 'line lead', d: path(ahead.map((x) => [x.date, x.sec])) }));
   if (actual.length > 1) g.append(svg('path', { class: 'line', d: path(actual.map((x) => [x.date, x.sec])) }));
   for (const x of target.slice(1)) g.append(svg('circle', { class: 'dot goal', cx: X(x.date), cy: Y(x.marathon), r: 4 }));
@@ -94,8 +95,34 @@ export function trajectoryChart({ target, actual, ahead, hits, from, to }) {
     const b = g.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * W, day = Math.max(0, Math.min(days, Math.round(((x - L) / (W - L - R)) * days)));
     const px = L + (day / days) * (W - L - R), t = pick(target, day), a = pick(actual, day), p = !a && pick(ahead, day), date = new Date(Date.parse(from + 'T00:00:00Z') + day * 864e5).toISOString().slice(0, 10);
     cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
-    read.textContent = [fmt(date), a && `you ${hms(a.v('sec'))}`, p && `projected ${hms(p.v('sec'))} (${hms(p.v('lo'))} to ${hms(p.v('hi'))})`, t && `target ${hms(t.v('marathon'))}`].filter(Boolean).join(', ');
+    read.textContent = [fmt(date), a && `you ${hms(a.v('sec'))}`, p && `projected ${hms(p.v('sec'))} (80% range ${hms(p.v('lo'))} to ${hms(p.v('hi'))})`, t && `target ${hms(t.v('marathon'))}`].filter(Boolean).join(', ');
   });
   g.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); read.textContent = '\u00a0'; });
-  return h('figure', {}, g, h('div', { class: 'key small' }, h('span', {}, h('i', { class: 'k-run' }), 'You'), h('span', {}, h('i', { class: 'k-lead' }), 'Projected, with likely range'), h('span', {}, h('i', { class: 'k-goal' }), 'Target'), hits.length > 0 && h('span', {}, h('i', { class: 'k-race' }), 'Race')), read);
+  return h('figure', {}, g, h('div', { class: 'key small' }, h('span', {}, h('i', { class: 'k-run' }), 'You'), h('span', {}, h('i', { class: 'k-lead' }), 'Projected: 50%, 80% and 95% ranges'), h('span', {}, h('i', { class: 'k-goal' }), 'Target'), hits.length > 0 && h('span', {}, h('i', { class: 'k-race' }), 'Race')), read);
+}
+
+// Predicted finish times as probability curves. Area under a curve is chance.
+// curves: [{ name, cls, f, sd }]; marks: [{ sec, label }]
+export function curveChart({ curves, meters, marks = [] }) {
+  const W = width(896), H = W < 500 ? 200 : 230, R = 8, L = 8, T = 34, B = H - 24, ends = curves.flatMap((c) => [raceTime(c.f + 2.6 * c.sd, meters), raceTime(c.f - 2.6 * c.sd, meters)]).concat(marks.map((m) => m.sec));
+  const pad = (Math.max(...ends) - Math.min(...ends)) * 0.02, lo = Math.min(...ends) - pad, hi = Math.max(...ends) + pad, X = (s) => L + ((s - lo) / (hi - lo)) * (W - L - R), N = 160;
+  const pts = curves.map((c) => Array.from({ length: N + 1 }, (_, i) => { const s = lo + ((hi - lo) * i) / N, e = (hi - lo) / 2000; return [s, (chance(c, meters, s + e) - chance(c, meters, s - e)) / (2 * e)]; }));
+  const top = Math.max(...pts.flat().map((p) => p[1])), Y = (d) => B - (d / top) * (B - T);
+  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': `Probability of finish times. ${curves.map((c) => `${c.name}: middle ${hms(raceTime(c.f, meters))}, 80% range ${hms(raceTime(c.f + 1.2816 * c.sd, meters))} to ${hms(raceTime(c.f - 1.2816 * c.sd, meters))}.`).join(' ')}` });
+  const step = [10, 15, 30, 60, 120, 300, 600, 1200].find((s) => (hi - lo) / s <= (W < 500 ? 5 : 9)) || 1800;
+  for (let s = Math.ceil(lo / step) * step; s <= hi; s += step) if (X(s) > 22 && X(s) < W - 22) g.append(svg('text', { x: X(s), y: H - 6, 'text-anchor': 'middle' }, hms(s)));
+  curves.forEach((c, i) => {
+    const d = pts[i].map(([s, v], j) => `${j ? 'L' : 'M'}${X(s).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
+    g.append(svg('path', { class: `area ${c.cls || ''}`, d: `${d}L${X(hi)} ${B}L${X(lo)} ${B}z` }), svg('path', { class: `line ${c.cls || ''}`, d }));
+  });
+  g.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: B, y2: B }));
+  marks.forEach((m, i) => { const x = X(m.sec), end = x > W - 110; g.append(svg('line', { class: 'markline', x1: x, x2: x, y1: 14 + i * 14, y2: B }), svg('text', { class: 'ptitle', x: x + (end ? -5 : 5), y: 12 + i * 14, 'text-anchor': end ? 'end' : 'start' }, m.label)); });
+  const cross = svg('line', { class: 'cross', y1: T, y2: B, visibility: 'hidden' }), rest = 'Point at the chart for the chance of any time.', read = h('div', { class: 'read soft small' }, rest); g.append(cross);
+  g.addEventListener('pointermove', (e) => {
+    const b = g.getBoundingClientRect(), s = Math.max(lo, Math.min(hi, lo + ((((e.clientX - b.left) / b.width) * W - L) / (W - L - R)) * (hi - lo)));
+    cross.setAttribute('x1', X(s)); cross.setAttribute('x2', X(s)); cross.setAttribute('visibility', 'visible');
+    read.textContent = `${hms(s)} or faster: ${curves.map((c) => (curves.length > 1 ? `${c.name} ` : '') + odds(chance(c, meters, s))).join(', ')}`;
+  });
+  g.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); read.textContent = rest; });
+  return h('figure', {}, g, curves.length > 1 && h('div', { class: 'key small' }, curves.map((c) => h('span', {}, h('i', { class: c.key }), c.name))), read);
 }
