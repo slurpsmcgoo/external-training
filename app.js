@@ -1,0 +1,276 @@
+// Training log: year, month, week and day views of a plan and the runs in it.
+import { $, DAYS, MI, addDays, addMonths, daysBetween, dow, fmt, h, hms, mean, mmss, monday, n1, now, say, sum, today } from './lib.js';
+import { S, actualMi, detail, disconnect, easyShare, flags, fullWeeks, hasPending, importLog, isSaving, keepConnection, load, miles, past, planDay, planType, plannedMi, queue, recorded, runsIn, save, sessionsIn, span, syncNow, week, weekOf } from './store.js';
+import { lineChart, seasonChart } from './charts.js';
+
+const VERDICT = {
+  on: ['✓', 'On target', 'good'], fast: ['▲', 'Faster than target', 'good'], slow: ['▼', 'Slower than target', 'warn'],
+  partial: ['◐', 'Some of it done', 'warn'], none: ['–', 'Workout not found in the run', 'mute'], raced: ['★', 'Raced', 'good'],
+};
+const TYPE = { easy: 'Easy', quality: 'Workout', long: 'Long run', race: 'Race', rest: 'Rest' };
+const raceName = (m) => ({ 5000: '5K', 10000: '10K', 16093.44: '10 miles', 21097.5: 'half marathon', 42195: 'marathon' })[m];
+const range = (z) => `${mmss(z.lo)} to ${mmss(z.hi)}/mi`;
+
+// ---- where we are: #week/2027-02-08 -------------------------------------
+const view = { tab: 'week', date: null };
+function bounds() {
+  const first = S.runs[0]?.date;
+  return [first && first < S.plan.start ? first : [S.plan.start, today()].sort()[0], S.plan.race.date];
+}
+const clamp = (d) => { const [a, b] = bounds(); return d < a ? a : d > b ? b : d; };
+function readHash() {
+  const [tab, date] = location.hash.slice(1).split('/');
+  view.tab = VIEWS[tab] ? tab : 'week';
+  view.date = clamp(/^\d{4}-\d\d-\d\d$/.test(date || '') && !isNaN(Date.parse(date)) ? date : view.date || today());
+}
+const link = (tab, date = view.date) => `#${tab}${['guide', 'settings'].includes(tab) ? '' : `/${clamp(date)}`}`;
+const go = (tab, date) => { location.hash = link(tab, date); };
+
+// ---- shared pieces -------------------------------------------------------
+const tile = (label, value, sub) => h('div', { class: 'tile' }, h('div', { class: 'small soft' }, label), h('div', { class: 'big' }, value), sub && h('div', { class: 'small soft' }, sub));
+const verdict = (v, extra) => v && h('span', { class: `verdict ${VERDICT[v][2]}` }, h('span', { 'aria-hidden': 'true' }, VERDICT[v][0]), ` ${VERDICT[v][1]}${extra ? `, ${extra}` : ''}`);
+function pager(title, sub, prev, next, isNow, tab) {
+  const [a, b] = bounds();
+  const arrow = (t, date, ok, label) => (ok ? h('a', { class: 'btn', href: link(tab, date), 'aria-label': label, 'data-dir': t }, t) : h('span', { class: 'btn off', 'aria-hidden': 'true' }, t));
+  return h('div', { class: 'pager' }, h('div', { class: 'grow' }, h('h1', {}, title), h('div', { class: 'soft small' }, sub)),
+    !isNow && today() >= a && today() <= b && h('a', { class: 'btn', href: link(tab, today()) }, 'Today'),
+    tab !== 'year' && [arrow('‹', prev, prev >= a || clamp(prev) !== view.date && tab !== 'day', `Previous ${tab}`), arrow('›', next, next <= b, `Next ${tab}`)]);
+}
+function sessionNote(date) {
+  const s = S.sessions[date];
+  if (!s) return null;
+  if (s.verdict === 'raced') return verdict('raced', `${raceName(s.meters)} in ${hms(s.sec)} by GPS`);
+  return verdict(s.verdict, [s.verdict !== 'none' && `${mmss(s.pace)}/mi`, s.moved && `run on ${fmt(s.date, { weekday: 'long' })}`].filter(Boolean).join(', '));
+}
+function easyNote(date) {
+  if (S.days[date]?.zone || S.days[date]?.type === 'race') return null;
+  const r = (S.byDate[date] || []).filter((x) => x.easy);
+  if (r.some((x) => x.easy === 'fast')) return h('span', { class: 'verdict warn' }, h('span', { 'aria-hidden': 'true' }, '▲'), ' Faster than easy');
+  if (r.some((x) => x.easy === 'hot')) return h('span', { class: 'verdict warn' }, h('span', { 'aria-hidden': 'true' }, '▲'), ' Heart rate above easy');
+  return null;
+}
+const of = (a, p) => [n1(a), h('small', {}, p ? ` of ${n1(p)}` : '')];
+
+// ---- year ----------------------------------------------------------------
+function yearView() {
+  const weeks = S.plan.weeks, all = weeks.flatMap((w) => span(w.start, 7)), done = all.filter(past), a = actualMi(done), p = plannedMi(done);
+  const ses = sessionsIn(all), full = fullWeeks(), close = full.filter((w) => actualMi(span(w.start, 7)) >= 0.9 * plannedMi(span(w.start, 7))).length;
+  const last4 = mean(full.slice(-4).map((w) => actualMi(span(w.start, 7)))), longest = S.runs.filter((r) => r.date >= S.plan.start).sort((x, y) => y.mi - x.mi)[0];
+  const here = weekOf(view.date), begun = done.length > 0;
+  const eff = weeks.map((w) => { const e = runsIn(span(w.start, 7)).map((r) => r.eff).filter(Boolean); return e.length ? [w.n, mean(e)] : null; }).filter(Boolean);
+  return [
+    pager(S.plan.title, `${weeks.length} weeks, ${fmt(S.plan.start)} to ${fmt(S.plan.race.date, { month: 'short', day: 'numeric', year: 'numeric' })}`, null, null, true, 'year'),
+    h('div', { class: 'tiles' },
+      begun ? tile('Miles so far', of(a, p), p ? `${Math.round((a / p) * 100)}% of the plan to date` : '') : tile('Planned miles', Math.round(plannedMi(all)).toLocaleString('en-US'), `Starts ${fmt(S.plan.start)}`),
+      tile('Weekly average', last4 == null ? '–' : n1(last4), last4 == null ? 'After your first full week' : `Miles, last ${Math.min(4, full.length)} full weeks`),
+      tile('Weeks on plan', full.length ? of(close, full.length) : '–', 'At least 90% of the miles'),
+      tile('Key sessions', ses.due ? of(ses.hit, ses.due) : '–', 'On target or faster'),
+      tile('Longest run', longest ? n1(longest.mi) : '–', longest ? fmt(longest.date) : '')),
+    h('section', { class: 'card' }, h('h2', {}, 'Miles by week'),
+      seasonChart(weeks.map((w, i) => ({ plan: plannedMi(span(w.start, 7)), run: actualMi(span(w.start, 7)), race: w.race, label: `Week ${w.n}, ${fmt(w.start)}`, month: (i === 0 || w.start.slice(5, 7) !== weeks[i - 1].start.slice(5, 7)) && fmt(w.start, { month: 'short' }) })), here ? here.n - 1 : -1, (i) => go('week', weeks[i].start))),
+    eff.length > 2 && h('section', { class: 'card' }, h('h2', {}, 'Easy-run efficiency'), h('p', { class: 'small soft' }, 'Meters covered per heartbeat on easy runs, by week. A rising line usually means better aerobic fitness, though heat and hills pull it down.'),
+      lineChart({ xs: eff.map((e) => e[0]), xFmt: (v, long) => (long ? `Week ${v}` : `Wk ${v}`), xTicks: eff.map((e) => e[0]).filter((v, i, x) => i % Math.ceil(x.length / 8) === 0), dots: eff.length < 30, label: 'Meters per heartbeat on easy runs by week', panels: [{ name: 'Meters per beat', ys: eff.map((e) => e[1]), fmt: (v) => v.toFixed(2), minSpan: 0.12, h: 120 }] })),
+    h('section', { class: 'card' }, h('h2', {}, 'Races and checkpoints'), h('ul', { class: 'dates' }, all.filter((d) => S.days[d]?.type === 'race').map((d) => h('li', {}, h('a', { href: link('day', d) }, h('span', { class: 'when' }, fmt(d)), h('span', { class: 'grow' }, planDay(d).what, S.days[d].optional ? null : sessionNote(d) && h('div', {}, sessionNote(d))), h('span', { class: 'soft small' }, d > today() ? `${daysBetween(today(), d)} days` : '')))))),
+    h('details', { class: 'card' }, h('summary', {}, h('h2', {}, 'All weeks')), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Week'), h('th', { class: 'n' }, 'Plan'), h('th', { class: 'n' }, 'Run'), h('th', {}, 'Key sessions'))),
+      h('tbody', {}, weeks.map((w) => { const d = span(w.start, 7); return h('tr', {}, h('td', {}, h('a', { href: link('week', w.start) }, `${w.n}. ${fmt(w.start)}`), h('div', { class: 'small soft' }, w.phase)), h('td', { class: 'n' }, n1(plannedMi(d))), h('td', { class: 'n' }, d.some(recorded) ? n1(actualMi(d)) : ''), h('td', { class: 'small' }, w.main, w.second && h('br'), w.second)); }))))];
+}
+
+// ---- month ---------------------------------------------------------------
+function monthView() {
+  const first = view.date.slice(0, 7) + '-01', next = addMonths(first, 1), dates = span(first, daysBetween(first, next)), from = monday(first);
+  const rows = Array.from({ length: Math.ceil((dow(first) + dates.length) / 7) }, (_, i) => week(addDays(from, i * 7))), done = dates.filter(past), ses = sessionsIn(dates), share = easyShare(dates);
+  const cell = (d) => {
+    const p = planDay(d), t = planType(d), a = recorded(d) ? miles(d) : null, inMonth = d.startsWith(first.slice(0, 7)), v = S.sessions[d]?.verdict;
+    const label = `${fmt(d, { weekday: 'long', month: 'long', day: 'numeric' })}. ${p ? `${p.what}, ${p.mi} miles planned` : 'Not in the plan'}${a != null ? `, ${n1(a)} run` : ''}${v ? `. ${VERDICT[v][1]}` : ''}`;
+    const inside = [h('span', { class: 'dn' }, String(+d.slice(8))), v && h('span', { class: `mark ${VERDICT[v][2]}` }, VERDICT[v][0]),
+      h('span', { class: 'mi' }, a != null ? n1(a) : p?.mi ? n1(p.mi) : ''), p && t !== 'easy' && t !== 'rest' && h('span', { class: 'cwhat' }, p.what)];
+    const cls = `cell t-${t || 'out'}${inMonth ? '' : ' dim'}${d === today() ? ' today' : ''}${a != null ? ' ran' : ''}`, [lo, hi] = bounds();
+    return d >= lo && d <= hi ? h('a', { class: cls, href: link('day', d), 'aria-label': label }, inside) : h('span', { class: cls }, inside);
+  };
+  return [
+    pager(fmt(first, { month: 'long', year: 'numeric' }), [...new Set(dates.map((d) => weekOf(d)?.phase).filter(Boolean))].join(', then ') || 'Before the plan starts', addDays(first, -1), next, today().startsWith(first.slice(0, 7)), 'month'),
+    h('div', { class: 'tiles' },
+      done.some(recorded) ? tile('Miles', of(actualMi(done), plannedMi(done)), plannedMi(dates) ? `${n1(plannedMi(dates))} planned for the month` : '') : tile('Planned miles', n1(plannedMi(dates))),
+      tile('Key sessions', ses.due ? of(ses.hit, ses.due) : '–', 'On target or faster'),
+      tile('Easy time', share == null ? '–' : `${Math.round(share * 100)}%`, 'In heart rate zones 1 and 2'),
+      tile('Days run', String(dates.filter((d) => miles(d) > 0).length))),
+    h('div', { class: 'cal card' }, DAYS.map((d) => h('div', { class: 'colhead' }, d)), h('div', { class: 'colhead' }, 'Week'),
+      rows.map((r) => [r.map(cell), h('a', { class: 'cell wk', href: link('week', r[0]), 'aria-label': `Week of ${fmt(r[0])}: ${n1(actualMi(r))} of ${n1(plannedMi(r))} miles` }, h('span', { class: 'mi' }, r.some(recorded) ? n1(actualMi(r)) : n1(plannedMi(r))), h('span', { class: 'cwhat soft' }, r.some(recorded) ? `of ${n1(plannedMi(r))}` : 'plan'))])),
+    h('div', { class: 'key small' }, ['easy', 'quality', 'long', 'race'].map((t) => h('span', {}, h('i', { class: `k-${t}` }), TYPE[t])), h('span', { class: 'soft' }, 'Filled days have been run.'))];
+}
+
+// ---- week ----------------------------------------------------------------
+function weekView() {
+  const d0 = monday(view.date), dates = week(d0), w = weekOf(d0), done = dates.some(recorded), a = actualMi(dates), p = plannedMi(dates), ses = sessionsIn(dates), share = easyShare(dates), runs = runsIn(dates);
+  const top = Math.max(1, ...dates.map((d) => Math.max(miles(d), planDay(d)?.mi || 0)));
+  return [
+    pager(w ? `Week ${w.n}` : `Week of ${fmt(d0)}`, `${fmt(d0)} to ${fmt(addDays(d0, 6))}, ${w ? w.phase.toLowerCase() : 'before the plan starts'}`, addDays(d0, -1), addDays(d0, 7), d0 === monday(today()), 'week'),
+    flags(d0).map((f) => h('p', { class: 'note' }, f)), w?.note && h('p', {}, w.note),
+    h('div', { class: 'tiles' },
+      done || !p ? tile('Miles', of(a, p), p && a < p ? `${n1(p - a)} to go` : '') : tile('Planned miles', n1(p)),
+      tile('Time', runs.length ? hms(sum(runs.map((r) => r.sec))).replace(/:\d\d$/, '') : '–', runs.length ? 'Hours and minutes' : ''),
+      tile('Key sessions', ses.due ? of(ses.hit, ses.due) : '–', 'On target or faster'),
+      tile('Easy time', share == null ? '–' : `${Math.round(share * 100)}%`, 'In heart rate zones 1 and 2')),
+    h('div', { class: 'card list' }, dates.map((d) => {
+      const x = planDay(d), t = planType(d), m = miles(d), ran = recorded(d), z = S.days[d], [lo, hi] = bounds();
+      const row = [h('span', { class: 'd' }, DAYS[dow(d)], h('span', {}, fmt(d))),
+        h('span', { class: 'what' }, h('span', { class: 'name' }, x?.what || (ran ? 'Run' : 'No plan')), z?.zone && h('span', { class: 'soft small' }, ` ${range(z)}`), h('span', { class: 'notes small' }, sessionNote(d), easyNote(d)),
+          h('span', { class: `meter t-${t || 'easy'}`, 'aria-hidden': 'true', vars: { '--pw': `${((x?.mi || 0) / top) * 100}%`, '--rw': `${(m / top) * 100}%` } }, h('i'), ran && h('b'))),
+        h('span', { class: 'm' }, ran ? [h('b', {}, n1(m)), x && h('span', { class: 'soft small' }, ` of ${n1(x.mi)}`)] : x ? h('span', { class: 'soft' }, `${n1(x.mi)} mi`) : '')];
+      return d >= lo && d <= hi ? h('a', { class: `row-day${d === today() ? ' today' : ''}`, href: link('day', d) }, row) : h('div', { class: 'row-day' }, row);
+    })),
+    w && h('p', { class: 'soft small' }, 'Daily miles are a suggested split. A session still counts if you move it to another day of the week.'), syncLine()];
+}
+
+// ---- day -----------------------------------------------------------------
+function field(date, key, label, o) {
+  const v = S.log.days[date]?.[key] ?? '';
+  const set = (e) => {
+    let x = e.target.value;
+    if (x !== '' && !o.text) { if (!e.target.checkValidity()) return e.target.reportValidity(); x = +x; }
+    queue('days', date, { [key]: x === '' ? null : x });
+    if (key === 'miles') $('.tiles')?.replaceWith(dayTiles(date));
+  };
+  if (o.choices) return h('label', {}, label, h('select', { onchange: set }, h('option', { value: '' }, 'Not set'), o.choices.map(([a, b]) => h('option', { value: a, selected: String(v) === String(a) }, b))));
+  if (o.text) return h('label', { class: 'wide' }, label, h('textarea', { onchange: set, maxlength: 1000, value: v }));
+  return h('label', {}, label, h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: 0, max: o.max, placeholder: o.hint, value: v, onchange: set }));
+}
+function dayTiles(date) {
+  const p = planDay(date), rs = S.byDate[date] || [], mi = sum(rs.map((r) => r.mi)), sec = sum(rs.map((r) => r.sec)), hr = rs.filter((r) => r.hr);
+  return h('div', { class: 'tiles' },
+    recorded(date) ? tile('Miles', of(miles(date), p?.mi)) : tile('Planned miles', p ? n1(p.mi) : '–'),
+    rs.length > 0 && [tile('Time', hms(sec)), tile('Pace', mi ? mmss(sec / mi) : '–', 'Per mile'), hr.length > 0 && tile('Heart rate', String(Math.round(sum(hr.map((r) => r.hr * r.sec)) / sum(hr.map((r) => r.sec)))), 'Average bpm')]);
+}
+function planCard(date) {
+  const p = planDay(date), z = S.days[date], s = S.sessions[date];
+  if (!p) return null;
+  const easy = S.zones.Easy, reps = s?.reps?.length && s.verdict !== 'none' ? s.reps : null;
+  const check = S.plan.checkpoints.find((c) => c.week === weekOf(date).n && z?.type === 'race');
+  return h('section', { class: `card plan t-${planType(date)}` }, h('div', { class: 'small soft' }, TYPE[planType(date)]), h('h2', {}, p.what),
+    z?.zone ? h('p', {}, `Target ${range(z)}. `, S.zones[z.zone]?.derived && h('span', { class: 'soft small' }, 'Scaled from your 5K effort, since the plan does not list this pace.'))
+      : z?.type !== 'race' && z?.type !== 'rest' && easy && !z?.hills ? h('p', {}, `Easy pace ${range(easy)}${easy.maxHr ? `, under about ${easy.maxHr} bpm` : ''}.`) : null,
+    check && h('p', {}, h('b', {}, 'Goal: '), check.goal), h('div', {}, sessionNote(date), easyNote(date)),
+    reps && h('table', { class: 'reps' }, h('thead', {}, h('tr', {}, h('th', {}, reps.length > 1 ? 'Rep' : 'Block'), h('th', { class: 'n' }, 'Distance'), h('th', { class: 'n' }, 'Time'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, 'Heart rate'))),
+      h('tbody', {}, reps.map((r, i) => h('tr', {}, h('td', {}, String(i + 1)), h('td', { class: 'n' }, z.by === 'dist' && z.size < 1600 || z.size === 2000 ? `${r.m} m` : `${(r.m / MI).toFixed(2)} mi`), h('td', { class: 'n' }, hms(r.sec)), h('td', { class: 'n' }, mmss(r.pace)), h('td', { class: 'n' }, r.hr || '–'))))),
+    reps && h('p', { class: 'soft small' }, 'These are the fastest stretches of the planned length in the recording, so they can differ a little from your watch laps.'));
+}
+// Pace from raw samples is noisy, so average it over about a minute.
+function smoothPace(s) {
+  let a = 0, b = 0;
+  return s.t.map((t) => { while (s.t[a] < t - 30) a++; while (b < s.t.length - 1 && s.t[b] < t + 30) b++; const dm = s.d[b] - s.d[a]; const p = dm > 20 ? (s.t[b] - s.t[a]) / (dm / MI) : null; return p && p < 900 ? p : null; });
+}
+function splits(s) {
+  const out = []; let i0 = 0, t0 = 0, d0 = 0;
+  for (let i = 1; i < s.d.length; i++) {
+    const end = d0 + MI, last = i === s.d.length - 1;
+    if (s.d[i] < end && !last) continue;
+    const d = Math.min(s.d[i], end), f = (d - s.d[i - 1]) / (s.d[i] - s.d[i - 1] || 1), t = s.t[i - 1] + f * (s.t[i] - s.t[i - 1]);
+    if (d - d0 > 80) out.push({ mi: (d - d0) / MI, pace: (t - t0) / ((d - d0) / MI), hr: mean(s.hr.slice(i0, i).filter(Boolean)), ft: s.alt[i] != null && s.alt[i0] != null ? s.alt[i] - s.alt[i0] : null });
+    i0 = i; t0 = t; d0 = d;
+  }
+  return out;
+}
+function runCard(r, date) {
+  const box = h('div', {}, h('p', { class: 'soft small' }, 'Loading the recording')), ses = Object.values(S.sessions).find((s) => s.runId === r.id && s.reps?.length && s.verdict !== 'none');
+  detail(r.id).then((s) => {
+    if (!s?.t) return box.replaceChildren(h('p', { class: 'soft small' }, 'No recording for this run yet.'));
+    const step = Math.ceil(s.t.length / 500), pick = (a) => a.filter((_, i) => i % step === 0), pace = pick(smoothPace(s)), hr = pick(s.hr), at = (t) => { const i = s.t.findIndex((x) => x >= t); return s.d[i < 0 ? s.d.length - 1 : i] / MI; };
+    const seen = pace.filter(Boolean).sort((a, b) => a - b), slow = seen[Math.floor(seen.length * 0.98)], fast = seen[0], gap = slow - fast > 120 ? 60 : 30, t = [];
+    for (let v = Math.ceil((fast - 60) / gap) * gap; v < slow + 60; v += gap) t.push(v);
+    const panels = [{ name: 'Pace per mile', ys: pace.map((v) => v && Math.min(v, slow)), fmt: mmss, flip: true, h: 130, minSpan: 90, ticks: t, band: ses ? [ses.lo, ses.hi] : null }];
+    if (hr.some(Boolean)) panels.push({ name: 'Heart rate', ys: hr, fmt: (v) => String(Math.round(v)), minSpan: 30, h: 90, cls: 'hr' });
+    box.replaceChildren(lineChart({ xs: pick(s.d).map((d) => d / MI), xFmt: (v, long) => `${long ? v.toFixed(2) : n1(v)} mi`, panels, spans: ses ? ses.reps.map((x) => [at(x.at), at(x.at + x.sec)]) : [], label: 'Pace and heart rate over the run. The mile splits below have the same data as a table.' }),
+      ses ? h('p', { class: 'soft small' }, 'Shaded columns are the work. The shaded row is the target pace.') : '',
+      h('details', {}, h('summary', {}, 'Mile splits'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Mile'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, 'Heart rate'), h('th', { class: 'n' }, 'Climb'))),
+        h('tbody', {}, splits(s).map((x, i) => h('tr', {}, h('td', {}, x.mi > 0.99 ? String(i + 1) : `${i + 1} (${x.mi.toFixed(2)})`), h('td', { class: 'n' }, mmss(x.pace)), h('td', { class: 'n' }, x.hr ? String(Math.round(x.hr)) : '–'), h('td', { class: 'n' }, x.ft == null ? '–' : `${x.ft > 0 ? '+' : ''}${x.ft} ft`)))))));
+  }).catch((e) => box.replaceChildren(h('p', { class: 'note' }, `The recording could not be loaded. ${e.message}`)));
+  const facts = [r.drift != null && `Heart rate drift ${r.drift}%${r.drift <= 5 ? ', steady' : ', fading'}`, r.ft && `${r.ft} ft of climbing`, r.cad && `${r.cad} steps a minute`, r.maxHr && `max heart rate ${r.maxHr}`].filter(Boolean);
+  return h('section', { class: 'card' }, h('div', { class: 'runhead' }, h('h2', {}, r.name), h('a', { class: 'small', href: `https://connect.garmin.com/modern/activity/${encodeURIComponent(r.id)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Garmin')),
+    h('p', { class: 'small' }, `${r.mi} mi in ${hms(r.sec)}${r.time ? `, started ${r.time}` : ''}`), facts.length > 0 && h('p', { class: 'small soft' }, facts.join(', ')), box);
+}
+function dayView() {
+  const d = view.date, w = weekOf(d), rs = S.byDate[d] || [];
+  return [
+    pager(fmt(d, { weekday: 'short', month: 'long', day: 'numeric' }), w ? h('a', { href: link('week', d) }, `Week ${w.n}, ${w.phase.toLowerCase()}`) : 'Before the plan starts', addDays(d, -1), addDays(d, 1), d === today(), 'day'),
+    dayTiles(d), planCard(d), rs.map((r) => runCard(r, d)),
+    d <= today() && h('section', { class: 'card' }, h('h2', {}, 'Your log'), h('div', { class: 'fields' },
+      field(d, 'miles', 'Miles, if not on Garmin', { max: 200, hint: rs.length ? 'From Garmin' : '' }), field(d, 'sleep', 'Sleep (hours)', { max: 24 }),
+      field(d, 'soreness', 'Soreness', { choices: [[0, '0 None'], [1, '1'], [2, '2'], [3, '3 Moderate'], [4, '4'], [5, '5 Severe']] }),
+      field(d, 'effort', 'Effort', { choices: Array.from({ length: 10 }, (_, k) => [k + 1, k === 0 ? '1 Very easy' : k === 9 ? '10 All out' : String(k + 1)]) })), field(d, 'notes', 'Notes', { text: true }))];
+}
+
+// ---- guide and settings --------------------------------------------------
+function guideView() {
+  const derived = Object.values(S.zones).filter((z) => z.derived);
+  return [h('h1', {}, 'Guide'),
+    h('section', { class: 'card' }, h('h2', {}, 'Paces'), h('table', {}, h('tbody', {}, S.plan.paces.map(([a, b, c]) => h('tr', {}, h('td', {}, h('b', {}, a), h('br'), b), h('td', { class: 'small' }, c))), derived.map((z) => h('tr', {}, h('td', {}, h('b', {}, z.name), h('br'), `${mmss(z.lo)} to ${mmss(z.hi)}`), h('td', { class: 'small' }, 'Scaled from your 5K effort.')))))),
+    h('section', { class: 'card' }, h('h2', {}, 'Checkpoints'), S.plan.checkpoints.map((c) => {
+      const v = S.log.checkpoints[c.id] || {};
+      return h('div', { class: 'check' }, h('b', {}, c.name), h('a', { href: link('week', S.plan.weeks[c.week - 1].start) }, `Week ${c.week}`), h('div', { class: 'small' }, c.goal), h('div', { class: 'fields' },
+        h('label', {}, 'Result', h('input', { maxlength: 60, value: v.result ?? '', onchange: (e) => queue('checkpoints', c.id, { result: e.target.value }) })),
+        h('label', {}, 'Outcome', h('select', { onchange: (e) => queue('checkpoints', c.id, { outcome: e.target.value }) }, [['', 'Not yet'], ['hit', 'Hit'], ['missed', 'Missed']].map(([a, b]) => h('option', { value: a, selected: (v.outcome || '') === a }, b))))));
+    })),
+    h('section', { class: 'card' }, h('h2', {}, 'When to adjust'), h('table', {}, h('tbody', {}, S.plan.rules.map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', { class: 'small' }, b))))))];
+}
+function syncLine() {
+  const s = S.sync, when = s && new Date(s.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const msg = !s ? 'No Garmin sync yet.' : !s.done ? 'A Garmin sync is running.' : s.ok ? `Garmin synced ${when}.` : `The last Garmin sync failed, ${when}.`;
+  return h('div', { class: 'row' }, h('span', { class: 'soft small' }, msg, ' ', s && !s.ok && s.done && h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, 'See why')), h('button', { onclick: async (e) => {
+    e.currentTarget.disabled = true; say('Syncing with Garmin. This takes about a minute.', true);
+    try { say((await syncNow()) ? 'Garmin is up to date' : 'Still running. Check back in a few minutes.'); } catch (x) { say(x.status === 403 ? 'The token needs the Actions permission to do this. Scheduled syncs still run.' : x.message); }
+    if (!document.activeElement?.closest('.fields')) draw();
+  } }, 'Sync now'));
+}
+function settingsView() {
+  return [h('h1', {}, 'Settings'), S.isPublic && h('p', { class: 'note' }, 'Your data repo is public. Make it private in its GitHub settings.'),
+    h('section', { class: 'card' }, h('h2', {}, 'Garmin'), syncLine(), h('p', { class: 'small' }, 'Runs sync every three hours. If syncing stops, your Garmin API key may have expired. Create a new one and update the GARMIN_API_KEY secret in your data repo.')),
+    h('section', { class: 'card' }, h('h2', {}, 'Your log'), h('div', { class: 'row' }, h('button', { onclick: () => {
+      const u = URL.createObjectURL(new Blob([JSON.stringify(S.log, null, 1)], { type: 'application/json' }));
+      h('a', { href: u, download: `training-log-${today()}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+    } }, 'Export log')), h('label', {}, 'Import a log export', h('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => {
+      try { const d = JSON.parse(await e.target.files[0].text()); if (!d.days || typeof d.days !== 'object') throw 0; await importLog(d); draw(); } catch { say('That file is not a training log export.'); }
+    } }))),
+    h('section', { class: 'card' }, h('h2', {}, 'This device'), h('p', { class: 'small' }, `Connected to ${S.conn.repo}. Disconnecting removes the token from this browser. Your log stays on GitHub.`),
+      h('button', { onclick: () => { if (hasPending() && !confirm('Some entries have not been saved to GitHub. Disconnect and lose them?')) return; disconnect(); location.reload(); } }, 'Disconnect this device'))];
+}
+
+// ---- page ----------------------------------------------------------------
+const VIEWS = { year: ['Year', yearView], month: ['Month', monthView], week: ['Week', weekView], day: ['Day', dayView], guide: ['Guide', guideView], settings: ['Settings', settingsView] };
+function draw() {
+  const left = daysBetween(today(), S.plan.race.date);
+  document.title = `${VIEWS[view.tab][0]} - ${S.plan.title}`;
+  $('#app').replaceChildren(h('header', { class: 'top' }, h('b', {}, S.plan.title), h('span', { class: 'soft' }, left > 0 ? `${left} days to go` : left === 0 ? 'Race day' : 'Finished')),
+    h('nav', { 'aria-label': 'Views' }, Object.entries(VIEWS).map(([k, [t]]) => h('a', { href: link(k), 'aria-current': view.tab === k && 'page' }, t))),
+    h('main', {}, VIEWS[view.tab][1]().flat(2).filter((x) => x != null && x !== false)));
+}
+function setupView(err) {
+  const repo = h('input', { placeholder: 'username/internal-training', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false', value: S.conn?.repo || '' }), token = h('input', { type: 'password', autocomplete: 'off' }), btn = h('button', { class: 'main' }, 'Connect');
+  btn.addEventListener('click', async () => {
+    const r = repo.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$|\.git$/g, '');
+    if (!/^[\w.-]+\/[\w.-]+$/.test(r)) return say('Enter the repo as username/repo.');
+    const t = token.value.trim() || S.conn?.token; if (!t) return say('Enter your GitHub token.');
+    btn.disabled = true; S.conn = { repo: r, token: t };
+    try { await load(); keepConnection(); start(); } catch (e) { say(e.message, true); btn.disabled = false; }
+  });
+  $('#app').replaceChildren(h('main', { class: 'setup' }, h('h1', {}, 'Open your training log'), err && h('p', { class: 'note' }, err),
+    h('p', {}, 'Your plan and runs live in a private GitHub repo. Connect this device once and it will stay connected.'), h('label', {}, 'Private data repo', repo), h('label', {}, 'GitHub token', token),
+    h('p', { class: 'soft small' }, 'Use a fine-grained token limited to that one repo. It is stored in this browser and sent only to GitHub.'), btn));
+}
+let seen = 0;
+function start() { seen = +now(); readHash(); draw(); say(''); save(); }
+
+addEventListener('hashchange', () => { if (!S.plan) return; const tab = view.tab; readHash(); draw(); if (tab !== view.tab) scrollTo(0, 0); });
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  const a = { ArrowLeft: '‹', ArrowRight: '›' }[e.key]; if (a) $(`a[data-dir="${a}"]`)?.click();
+});
+let rw = innerWidth;
+addEventListener('resize', () => { if (S.plan && innerWidth !== rw && !document.activeElement?.closest('.fields')) { rw = innerWidth; draw(); } });
+addEventListener('online', save);
+addEventListener('beforeunload', (e) => { if (isSaving()) e.preventDefault(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'hidden') return save();
+  if (S.plan && +now() - seen > 6e5 && !document.activeElement?.closest('.fields')) { seen = +now(); try { await load(); draw(); } catch {} }
+});
+if (!S.conn) setupView();
+else { try { await load(); start(); } catch (e) { setupView(e.message); } }
