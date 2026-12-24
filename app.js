@@ -265,6 +265,29 @@ function whatIfCard(f, goal) {
     h('p', { class: 'small soft' }, 'Read the higher rows as the model’s assumptions, not evidence: your history has nothing close to them. It also assumes higher mileage brings no more injuries, which is probably too kind.'));
 }
 
+// A theoretical plan built for the lifetime goal, beside the real one.
+let idealWeek = 39;
+function idealCard(f) {
+  const d = f.ideal; if (!d) return null;
+  const { mine, best } = d, total = (w) => sum(w.map((x) => x[0])), box = h('div', {}), life = hms(f.life);
+  const row = (name, of, sub) => h('tr', {}, h('td', {}, name, sub && h('div', { class: 'small soft' }, sub)), h('td', { class: 'n' }, of(mine)), h('td', { class: 'n' }, h('b', {}, of(best))));
+  const draw = () => {
+    const w = d.weeks[idealWeek], start = S.plan.weeks[idealWeek].start;
+    box.replaceChildren(seasonChart(d.weeks.map((x, i) => ({ plan: total(x), run: sum(S.plan.weeks[i].days.map((y) => y.mi)), race: S.plan.weeks[i].race, label: `Week ${i + 1}`, month: (i === 0 || S.plan.weeks[i].start.slice(5, 7) !== S.plan.weeks[i - 1].start.slice(5, 7)) && fmt(S.plan.weeks[i].start, { month: 'short' }) })), idealWeek, (i) => { idealWeek = i; draw(); }, ['Your plan', 'Theoretical plan']),
+      h('h3', {}, `Week ${idealWeek + 1}: ${n1(total(w))} miles`), h('p', { class: 'small soft' }, 'Pick another week in the chart. The longer easy days would be split into two runs.'),
+      h('table', { class: 'tight' }, h('tbody', {}, w.map(([mi, what], i) => h('tr', {}, h('td', {}, DAYS[i], h('div', { class: 'small soft' }, fmt(addDays(start, i)))), h('td', {}, what), h('td', { class: 'n' }, n1(mi)))))));
+  };
+  draw();
+  return h('section', { class: 'card' }, h('h2', {}, `What would ${life} take?`),
+    h('p', {}, 'A theoretical plan with as much training as looks reasonable, if your body could handle all of it. It would give you a ', h('b', {}, `${odds(best.full.chance)} chance`), ` of ${life} at CIM. Your own plan would give ${odds(mine.full.chance)}, also with every mile run.`),
+    h('table', { class: 'tight wrap' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', { class: 'n' }, 'Your plan'), h('th', { class: 'n' }, 'Theoretical'))), h('tbody', {},
+      row('Average week', (x) => `${x.average} mi`), row('Biggest week', (x) => `${x.peak} mi`), row('Time running', (x) => `${x.hours} h`, 'Average week'), row('Marathon pace or faster', (x) => `${x.hard} min`, 'Average week'),
+      row('CIM, all of it run', (x) => hms(x.full.sec)), row(`Chance of ${life}`, (x) => odds(x.full.chance), 'All of it run'), row('Other versions of the model', (x) => (odds(x.full.from) === odds(x.full.to) ? odds(x.full.to) : `${odds(x.full.from)} to ${odds(x.full.to)}`), 'Fit your past races about as well'), row('With usual misses', (x) => odds(x.usual.chance), 'Missed miles and interruptions'))),
+    box,
+    h('details', {}, h('summary', {}, 'All 48 weeks'), h('table', { class: 'tight' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week'), h('th', { class: 'n' }, 'Your plan'), h('th', { class: 'n' }, 'Theoretical'))), h('tbody', {}, d.weeks.map((x, i) => h('tr', {}, h('td', {}, `${i + 1}`, h('span', { class: 'small soft' }, `  ${fmt(S.plan.weeks[i].start)}`)), h('td', { class: 'n' }, n1(sum(S.plan.weeks[i].days.map((y) => y.mi)))), h('td', { class: 'n' }, n1(total(x)))))))),
+    h('p', { class: 'small soft' }, 'This is not a recommendation. It is well beyond anything in your history, so the gain from the extra work is mostly assumed. The odds come from miles alone: workouts didn’t improve forecasts of your past races, so they get no separate credit. The limits come from men who ran 2:22 or faster to qualify for the 2004 US Olympic Trials: about 90 miles a week, peaking near 120.'));
+}
+
 // What the model said on a past date, and how the next race turned out.
 function lookbackCard(f) {
   const box = h('div', {}, h('p', { class: 'soft' }, 'Loading')), races = f.test.races, input = h('input', { type: 'date', max: today(), value: races.length ? addDays(races.at(-1).date, -1) : today(), onchange: () => show() });
@@ -305,7 +328,7 @@ function fitnessView() {
       tile(`Projected for ${goal.name}`, hms(end.sec), `80% range ${hms(end.lo)} to ${hms(end.hi)}`), tile('Lifetime goal', hms(goal.marathon), `${odds(chance(end, METERS.marathon, goal.marathon))} chance on this path`)),
     h('section', { class: 'card' }, h('h2', {}, `Path to ${goal.name}`), due && h('p', {}, Math.abs(gap) < 15 ? 'You are right on the path to your C goals.' : `You are ${mmss(Math.abs(gap))} ${gap < 0 ? 'ahead of' : 'behind'} the path to your C goals.`), assumeBox(f), trajectoryChart({ target: f.target, life: f.life, actual: f.actual, ahead, hits: f.hits, from: f.actual[0].date < f.target[0].date ? f.actual[0].date : f.target[0].date, to: goal.date }),
       h('p', { class: 'small soft' }, `The projection simulates hundreds of versions of your season${on.done && on.gaps ? '' : on.done || on.gaps ? '. One assumption is switched off, so this is kinder than your history' : '. With both assumptions switched off, this is your plan run perfectly'}. Race-day variation and how much you gain from training always count. You haven't trained a year at this mileage before, so the later months rest partly on assumptions.`)),
-    goalsCard(f), oddsCard(f, end, goal), partsCard(f, goal), whatIfCard(f, goal),
+    goalsCard(f), oddsCard(f, end, goal), partsCard(f, goal), whatIfCard(f, goal), idealCard(f),
     h('section', { class: 'card' }, h('h2', {}, 'Race predictions today'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Race'), h('th', { class: 'n' }, 'Time'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, '80% range'))),
       h('tbody', {}, Object.entries(f.races).map(([k, r]) => h('tr', {}, h('td', {}, K[k]), h('td', { class: 'n' }, h('b', {}, hms(r.sec))), h('td', { class: 'n' }, mmss(r.sec / (METERS[k] / MI))), h('td', { class: 'n' }, `${hms(r.lo)} to ${hms(r.hi)}`))))), h('p', { class: 'small soft' }, 'For a flat course in cool weather.')),
     h('section', { class: 'card' }, h('h2', {}, 'Training paces this week'), h('p', { class: 'small soft' }, scale === 1 ? 'These are the paces in your plan. They move each Monday as your fitness changes, by at most 1% a week. Going more than 3% faster takes an all-out effort to back it up.' : `${pct(Math.abs(1 - scale))} ${scale < 1 ? 'faster' : 'slower'} than the plan started with. They move each Monday, by at most 1% a week.`),

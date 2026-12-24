@@ -10,11 +10,11 @@ const ticks = (lo, hi, n) => {
 };
 
 // Miles per week: the plan as a pale column, what was run in front of it.
-export function seasonChart(weeks, picked, onPick) {
+export function seasonChart(weeks, picked, onPick, names) {
   const W = width(896), H = 210, L = 30, base = 178, slot = (W - L) / weeks.length, bw = Math.min(24, slot - 2);
   const top = Math.max(100, ...weeks.map((w) => Math.max(w.plan, w.run))), y = (m) => base - (m / top) * 150;
-  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart season', role: 'img', 'aria-label': 'Miles by week, planned and run. The table of all weeks below has the same numbers.' });
-  for (const v of [0, 25, 50, 75, 100]) g.append(svg('line', { x1: L, x2: W, y1: y(v), y2: y(v), class: 'grid' }), svg('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, String(v)));
+  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart season', role: 'img', 'aria-label': names ? `Miles by week: ${names.join(' and ')}. The table of all weeks below has the same numbers.` : 'Miles by week, planned and run. The table of all weeks below has the same numbers.' });
+  for (const v of [0, 25, 50, 75, 100, 125].filter((x) => x <= Math.max(100, top))) g.append(svg('line', { x1: L, x2: W, y1: y(v), y2: y(v), class: 'grid' }), svg('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, String(v)));
   const bar = (x, m, c) => { const t = y(m), r = Math.min(4, bw / 2, base - t); return svg('path', { class: c, d: `M${x} ${base}V${t + r}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${base}z` }); };
   let shown = 0, lastX = -99;
   weeks.forEach((w, i) => {
@@ -28,9 +28,9 @@ export function seasonChart(weeks, picked, onPick) {
   const read = h('span', { class: 'read soft' });
   const at = (e) => { const b = g.getBoundingClientRect(); return Math.min(Math.max(Math.floor((((e.clientX - b.left) / b.width) * W - L) / slot), 0), weeks.length - 1); };
   g.addEventListener('click', (e) => onPick(at(e)));
-  g.addEventListener('pointermove', (e) => { const w = weeks[at(e)]; read.textContent = `${w.label}: ${w.run ? `${n1(w.run)} of ` : ''}${n1(w.plan)} mi`; });
+  g.addEventListener('pointermove', (e) => { const w = weeks[at(e)]; read.textContent = names ? `${w.label}: ${n1(w.run)} and ${n1(w.plan)} mi` : `${w.label}: ${w.run ? `${n1(w.run)} of ` : ''}${n1(w.plan)} mi`; });
   g.addEventListener('pointerleave', () => (read.textContent = ''));
-  return h('figure', {}, g, h('div', { class: 'key small' }, h('span', {}, h('i', { class: 'k-run' }), 'Run'), h('span', {}, h('i', { class: 'k-plan' }), 'Planned'), h('span', {}, h('i', { class: 'k-race' }), 'Race'), read));
+  return h('figure', {}, g, h('div', { class: 'key small' }, h('span', {}, h('i', { class: 'k-run' }), names?.[0] || 'Run'), h('span', {}, h('i', { class: 'k-plan' }), names?.[1] || 'Planned'), h('span', {}, h('i', { class: 'k-race' }), 'Race'), read));
 }
 
 // Lines that share an x axis, stacked one above another with one crosshair.
