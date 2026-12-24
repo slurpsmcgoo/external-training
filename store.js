@@ -143,8 +143,8 @@ export function sessionsIn(dates) {
 }
 export function fullWeeks() { return S.plan.weeks.filter((w) => addDays(w.start, 6) < today() && span(w.start, 7).some(recorded)); }
 export function easyShare(dates) {
-  const z = runsIn(dates).map((r) => r.zones).filter(Boolean), t = sum(z.flat());
-  return t ? sum(z.map((x) => x[0] + x[1])) / t : null;
+  const z = runsIn(dates).map((r) => r.low).filter(Boolean), t = sum(z.map((x) => x[1]));
+  return t ? sum(z.map((x) => x[0])) / t : null;
 }
 export function flags(monday0) {
   const out = [], w = weekOf(monday0), prev = w && w.n > 1 && S.plan.weeks[w.n - 2], t = today();

@@ -59,6 +59,10 @@ export function raceTime(f, meters) {
   return hi;
 }
 const cdf = (z) => { const t = 1 / (1 + 0.2316419 * Math.abs(z)), p = 0.3989422804 * Math.exp((-z * z) / 2) * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))); return z > 0 ? 1 - p : p; };
-// Chance of this time or faster.
-export const chance = ({ f, sd }, meters, sec) => 1 - cdf((vdot(meters, sec) - f) / sd);
+// Chance of this time or faster. A forecast is one bell curve, or a mix of
+// several as [middle, spread, weight].
+const beat = ({ f, sd, mix }, x) => (mix ? mix.reduce((a, [m, s, w]) => a + w * (1 - cdf((x - m) / s)), 0) / mix.reduce((a, b) => a + b[2], 0) : 1 - cdf((x - f) / sd));
+export const chance = (c, meters, sec) => beat(c, vdot(meters, sec));
+// The time that a share p of outcomes beat.
+export function timeAt(c, meters, p) { let lo = 10, hi = 110; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (beat(c, m) > p) lo = m; else hi = m; } return raceTime(lo, meters); }
 export const odds = (p) => (p < 0.01 ? 'under 1%' : p > 0.99 ? 'over 99%' : `${Math.round(p * 100)}%`);
