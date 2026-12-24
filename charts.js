@@ -75,7 +75,7 @@ export function lineChart({ xs, xFmt, xTicks, panels, spans = [], dots, label })
 
 // Marathon shape over time: the target path, what training shows, and where it
 // leads. Faster is higher.
-export function trajectoryChart({ target, actual, ahead, hits, from, to }) {
+export function trajectoryChart({ target, actual, ahead, hits, from, to, who = 'You' }) {
   const W = width(896), H = W < 500 ? 280 : 340, L = 44, R = 12, T = 12, B = H - 24, days = daysBetween(from, to), X = (d) => L + (daysBetween(from, d) / days) * (W - L - R);
   const all = [...target.map((x) => x.marathon), ...actual.map((x) => x.sec), ...ahead.flatMap((x) => [x.q[0], x.q[3]]), ...hits.map((x) => x.at).filter(Boolean)], lo = Math.floor(Math.min(...all) / 300) * 300, hi = Math.ceil(Math.max(...all) / 300) * 300, Y = (s) => T + ((s - lo) / (hi - lo)) * (B - T);
   const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Estimated marathon time by date: target, actual and projected. The tables below have the same numbers.' });
@@ -95,10 +95,10 @@ export function trajectoryChart({ target, actual, ahead, hits, from, to }) {
     const b = g.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * W, day = Math.max(0, Math.min(days, Math.round(((x - L) / (W - L - R)) * days)));
     const px = L + (day / days) * (W - L - R), t = pick(target, day), a = pick(actual, day), p = !a && pick(ahead, day), date = new Date(Date.parse(from + 'T00:00:00Z') + day * 864e5).toISOString().slice(0, 10);
     cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
-    read.textContent = [fmt(date), a && `you ${hms(a.v('sec'))}`, p && `projected ${hms(p.v('sec'))} (80% range ${hms(p.v('lo'))} to ${hms(p.v('hi'))})`, t && `target ${hms(t.v('marathon'))}`].filter(Boolean).join(', ');
+    read.textContent = [fmt(date), a && `${who.toLowerCase()} ${hms(a.v('sec'))}`, p && `projected ${hms(p.v('sec'))} (80% range ${hms(p.v('lo'))} to ${hms(p.v('hi'))})`, t && `target ${hms(t.v('marathon'))}`].filter(Boolean).join(', ');
   });
   g.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); read.textContent = '\u00a0'; });
-  return h('figure', {}, g, h('div', { class: 'key small' }, actual.length > 0 && h('span', {}, h('i', { class: 'k-run' }), 'You'), h('span', {}, h('i', { class: 'k-lead' }), 'Projected: 50%, 80% and 95% ranges'), target.length > 0 && h('span', {}, h('i', { class: 'k-goal' }), 'Target'), hits.length > 0 && h('span', {}, h('i', { class: 'k-race' }), 'Race')), read);
+  return h('figure', {}, g, h('div', { class: 'key small' }, actual.length > 0 && h('span', {}, h('i', { class: 'k-run' }), who), h('span', {}, h('i', { class: 'k-lead' }), 'Projected: 50%, 80% and 95% ranges'), target.length > 0 && h('span', {}, h('i', { class: 'k-goal' }), 'Target'), hits.length > 0 && h('span', {}, h('i', { class: 'k-race' }), 'Race')), read);
 }
 
 // Predicted finish times as probability curves. Area under a curve is chance.
