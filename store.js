@@ -1,5 +1,6 @@
 // Reads the plan, log and runs from a private GitHub repo, and saves what you
 // type back to log.json. No other server is used.
+import { checkIn } from './checkin.js';
 import { addDays, daysBetween, dow, monday, say, sum, today } from './lib.js';
 const API = 'https://api.github.com';
 const K = { conn: 'trainlog.conn', pend: 'trainlog.pending' };
@@ -146,19 +147,9 @@ export function easyShare(dates) {
   const z = runsIn(dates).map((r) => r.low).filter(Boolean), t = sum(z.map((x) => x[1]));
   return t ? sum(z.map((x) => x[0])) / t : null;
 }
-export function flags(monday0) {
-  const out = [], w = weekOf(monday0), prev = w && w.n > 1 && S.plan.weeks[w.n - 2], t = today();
-  if (prev && addDays(prev.start, 6) < t) {
-    const d = span(prev.start, 7), a = actualMi(d), p = plannedMi(d);
-    if (d.some(recorded) && a < 0.9 * p && !prev.race) out.push(`Week ${prev.n} came in at ${Math.round(a)} of ${p} miles. Your plan says to repeat a week missed by more than 10% before stepping up.`);
-  }
-  if (monday0 === monday(t)) {
-    if ([0, 1, 2].every((i) => num(S.log.days[addDays(t, -i)]?.soreness) >= 4)) out.push('You logged soreness of 4 or 5 for three days. If pain is changing your stride, cut miles by at least half.');
-    const easy = S.runs.filter((r) => r.easy && r.date <= t).slice(-3);
-    if (easy.length === 3 && daysBetween(easy[0].date, t) < 8) {
-      if (easy.every((r) => r.easy === 'fast')) out.push('Your last three easy runs were faster than the easy range. Slow down so the volume can work.');
-      if (easy.every((r) => S.zones.Easy?.maxHr && r.hr >= S.zones.Easy.maxHr + 5)) out.push('Easy heart rate has been 5 or more bpm high for three runs. Your plan says to drop the second session until it settles.');
-    }
-  }
-  return out;
+// The check-in as seen today, or as it stood at the end of an older week.
+export function checkInFor(d0) {
+  const t = [today(), addDays(d0, 6)].sort()[0];
+  return checkIn({ plan: S.plan, t, monday: d0, miles, recorded, runs: S.runs, type: planType, easyMax: S.zones.Easy?.maxHr,
+    longest: (d) => Math.max(ownMiles(d) || 0, ...(S.byDate[d] || []).map((r) => r.mi)), soreness: (d) => num(S.log.days[d]?.soreness) });
 }

@@ -1,6 +1,6 @@
 // Training log: year, month, week and day views of a plan and the runs in it.
 import { $, DAYS, METERS, MI, addDays, addMonths, daysBetween, dow, fmt, h, hms, mean, mmss, monday, n1, now, odds, chance, raceTime, say, sum, timeAt, today } from './lib.js';
-import { S, actualMi, detail, disconnect, easyShare, flags, fullWeeks, hasPending, importLog, isSaving, keepConnection, load, lookback, miles, past, planDay, planType, plannedMi, queue, recorded, runsIn, save, sessionsIn, span, syncNow, week, weekOf } from './store.js';
+import { S, actualMi, detail, disconnect, checkInFor, easyShare, fullWeeks, hasPending, importLog, isSaving, keepConnection, load, lookback, miles, past, planDay, planType, plannedMi, queue, recorded, runsIn, save, sessionsIn, span, syncNow, week, weekOf } from './store.js';
 import { curveChart, lineChart, seasonChart, trajectoryChart } from './charts.js';
 
 const VERDICT = {
@@ -101,12 +101,23 @@ function monthView() {
 }
 
 // ---- week ----------------------------------------------------------------
+const CALL = { on: ['✓', 'Carry on', 'good'], hold: ['◐', 'Hold', 'warn'], back: ['▼', 'Back off', 'warn'] };
+function checkCard(d0) {
+  if (d0 > today()) return null;
+  const c = checkInFor(d0), [mark, word, tone] = CALL[c.call], old = addDays(d0, 6) < today(), ses = sessionsIn(week(c.last.from)), share = easyShare(week(c.last.from)), left = c.key.filter((k) => !k.done && k.date >= today());
+  if (old && c.wait) return null;
+  return h('section', { class: 'card' }, h('div', { class: 'checkhead' }, h('h2', {}, 'Monday check-in'), !c.wait && h('span', { class: `verdict ${tone}` }, h('span', { 'aria-hidden': 'true' }, mark), ` ${word}`)),
+    c.todo && h('p', { class: 'note' }, c.todo), c.notes.map((n) => h('p', {}, n)),
+    h('p', { class: c.todo || c.notes.length ? 'small' : null }, h('b', {}, 'Last week: '), [c.last.due ? `${n1(c.last.ran)} of ${n1(c.last.due)} miles` : `${n1(c.last.ran)} miles`, ses.due && `${ses.hit} of ${ses.due} key sessions on target`, share != null && `${Math.round(share * 100)}% easy`].filter(Boolean).join(', '), '.'),
+    c.wait ? h('p', {}, `The plan starts in ${c.wait} ${c.wait === 1 ? 'day' : 'days'} with a ${n1(c.next.target)}-mile week.`)
+      : !old && left.length > 0 && h('p', { class: c.todo || c.notes.length ? 'small' : null }, h('b', {}, 'Still to come: '), left.map((k) => `${fmt(k.date, { weekday: 'long' })}, ${k.what}${k.what.startsWith('Long run') ? ` (${n1(k.mi)} miles)` : ''}`).join('; '), '.'));
+}
 function weekView() {
   const d0 = monday(view.date), dates = week(d0), w = weekOf(d0), done = dates.some(recorded), a = actualMi(dates), p = plannedMi(dates), ses = sessionsIn(dates), share = easyShare(dates), runs = runsIn(dates);
   const top = Math.max(1, ...dates.map((d) => Math.max(miles(d), planDay(d)?.mi || 0)));
   return [
     pager(w ? `Week ${w.n}` : `Week of ${fmt(d0)}`, `${fmt(d0)} to ${fmt(addDays(d0, 6))}, ${w ? w.phase.toLowerCase() : 'before the plan starts'}`, addDays(d0, -1), addDays(d0, 7), d0 === monday(today()), 'week'),
-    flags(d0).map((f) => h('p', { class: 'note' }, f)), w?.note && h('p', {}, w.note),
+    checkCard(d0), w?.note && h('p', {}, w.note),
     h('div', { class: 'tiles' },
       done || !p ? tile('Miles', of(a, p), p && a < p ? `${n1(p - a)} to go` : '') : tile('Planned miles', n1(p)),
       tile('Time', runs.length ? hms(sum(runs.map((r) => r.sec))).replace(/:\d\d$/, '') : '–', runs.length ? 'Hours and minutes' : ''),
