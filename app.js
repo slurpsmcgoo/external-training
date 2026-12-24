@@ -221,15 +221,25 @@ function oddsCard(f, end, goal) {
 
 // Where the uncertainty about race day comes from, as shares of the variance.
 const PARTS = { race: 'How the race itself goes', drift: 'Changes your training does not explain', response: 'What the training is worth to you', now: 'How fit you are today', done: 'How much of the plan you run', gaps: 'Interruptions such as injury' };
+// Which assumptions about the season the projection makes. Kept until the page reloads.
+const on = { done: true, gaps: true };
+const aheadOf = (f) => (on.done && on.gaps ? f.ahead : f.cases?.[on.done ? 'done' : on.gaps ? 'gaps' : 'none'] || f.ahead);
+function assumeBox(f) {
+  if (!f.cases) return null;
+  const box = (k, text, sub) => h('label', { class: 'check' }, h('input', { type: 'checkbox', id: `assume-${k}`, checked: on[k], onchange: (e) => { on[k] = e.target.checked; draw(); $(`#assume-${k}`)?.focus(); } }), h('span', {}, text, h('span', { class: 'small soft' }, sub)));
+  return h('fieldset', {}, h('legend', { class: 'small soft' }, 'Allow for'),
+    box('done', 'Missed miles', f.done.weeks ? `About ${Math.round(f.done.p * 100)}% of the plan gets run, going by your ${f.done.weeks} full weeks so far` : `About ${Math.round(f.done.p * 100)}% of the plan gets run, a guess until there are weeks to learn from`),
+    box('gaps', 'Interruptions like past ones', `About ${Math.round(f.gaps.perYear)} a year, when mileage falls by half or more for a week or longer`));
+}
 function partsCard(f, goal) {
-  const all = sum(Object.values(f.parts));
-  return h('section', { class: 'card' }, h('h2', {}, `What makes ${goal.name} uncertain`), h('table', {}, h('tbody', {}, Object.entries(f.parts).sort((a, b) => b[1] - a[1]).map(([k, v]) => h('tr', {}, h('td', {}, PARTS[k], h('span', { class: 'meter t-easy' }, h('b', { vars: { '--rw': `${(100 * v) / all}%` } }))), h('td', { class: 'n' }, `${Math.round((100 * v) / all)}%`))))));
+  const parts = Object.entries(f.parts).filter(([k]) => on[k] !== false), all = sum(parts.map((x) => x[1]));
+  return h('section', { class: 'card' }, h('h2', {}, `What makes ${goal.name} uncertain`), h('table', {}, h('tbody', {}, parts.sort((a, b) => b[1] - a[1]).map(([k, v]) => h('tr', {}, h('td', {}, PARTS[k], h('span', { class: 'meter t-easy' }, h('b', { vars: { '--rw': `${(100 * v) / all}%` } }))), h('td', { class: 'n' }, `${Math.round((100 * v) / all)}%`))))));
 }
 
 // The same season at other mileages. It never changes the plan.
 function whatIfCard(f, goal) {
   const cls = ['', 'later', 'q', 'r'], key = ['k-run', 'k-later', 'k-quality', 'k-race'], rows = f.whatIf, name = (w) => (w.planned ? `Your plan (${w.average})` : `${w.average} miles`), m = METERS.marathon;
-  return h('section', { class: 'card' }, h('h2', {}, 'What if you ran more?'), h('p', { class: 'small soft' }, 'Your plan scaled up or down to average this many miles a week. The plan itself does not change.'),
+  return h('section', { class: 'card' }, h('h2', {}, 'What if you ran more?'), h('p', { class: 'small soft' }, 'Your plan scaled up or down to average this many miles a week, always allowing for missed miles and interruptions. The plan itself does not change.'),
     curveChart({ curves: rows.map((w, i) => ({ name: name(w), cls: cls[i], key: key[i], mix: w.mix })), meters: m, marks: [{ sec: goal.marathon, label: `Goal ${hms(goal.marathon)}` }] }),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Weekly average'), h('th', { class: 'n' }, goal.name), h('th', { class: 'n' }, '80% range'), h('th', { class: 'n' }, `Chance of ${hms(goal.marathon)}`))), h('tbody', {}, rows.map((w) => h('tr', {}, h('td', {}, name(w)), h('td', { class: 'n' }, h('b', {}, hms(w.sec))), h('td', { class: 'n' }, `${hms(w.lo)} to ${hms(w.hi)}`), h('td', { class: 'n' }, odds(w.chance)))))),
     h('p', { class: 'small soft' }, 'Read the higher rows as the model’s assumptions, not evidence: your history has nothing close to them. It also assumes higher mileage brings no more injuries, which is probably too kind.'));
@@ -265,7 +275,7 @@ function lookbackCard(f) {
 function fitnessView() {
   const f = S.fitness;
   if (!f?.races.marathon.sd || !f.parts || !f.ahead.length) return [h('h1', {}, 'Fitness'), h('p', { class: 'soft' }, 'The estimate appears after the next Garmin sync.')];
-  const now = f.races.marathon, end = f.ahead.at(-1), goal = f.target.at(-1), t = today(), i = f.target.findIndex((x) => x.date > t), a = f.target[i - 1], b = f.target[i];
+  const now = f.races.marathon, ahead = aheadOf(f), end = ahead.at(-1), goal = f.target.at(-1), t = today(), i = f.target.findIndex((x) => x.date > t), a = f.target[i - 1], b = f.target[i];
   const due = i > 0 ? a.marathon + (daysBetween(a.date, t) / daysBetween(a.date, b.date)) * (b.marathon - a.marathon) : i === 0 ? f.target[0].marathon : goal.marathon, gap = Math.round(now.sec - due);
   const scale = Object.values(S.paces?.weeks || {}).at(-1)?.scale || 1, names = Object.keys(S.base).filter((n) => S.zones[n]);
   const back = lookbackCard(f);
@@ -273,8 +283,8 @@ function fitnessView() {
     h('div', { class: 'tiles' }, tile('Marathon shape today', hms(now.sec), `80% range ${hms(now.lo)} to ${hms(now.hi)}`),
       tile(i === 0 ? 'Target at the start' : 'Target today', hms(due), gap <= 0 ? `You are ${mmss(-gap)} ahead` : `You are ${mmss(gap)} behind`),
       tile(`Projected for ${goal.name}`, hms(end.sec), `80% range ${hms(end.lo)} to ${hms(end.hi)}`), tile('Goal', hms(goal.marathon), `${odds(chance(end, METERS.marathon, goal.marathon))} chance on this path`)),
-    h('section', { class: 'card' }, h('h2', {}, 'Path to the goal'), trajectoryChart({ target: f.target, actual: f.actual, ahead: f.ahead, hits: f.hits, from: f.actual[0].date < f.target[0].date ? f.actual[0].date : f.target[0].date, to: goal.date }),
-      h('p', { class: 'small soft' }, `The projection simulates hundreds of versions of your season. ${f.done.weeks ? `It expects you to run about ${Math.round(f.done.p * 100)}% of the planned miles, going by your ${f.done.weeks} full weeks so far` : `It assumes you run about ${Math.round(f.done.p * 100)}% of the planned miles until there are weeks to learn from`}, with about ${Math.round(f.gaps.perYear)} interruptions a year, as in your history. You haven't trained a year at this mileage before, so the later months rest partly on assumptions.`)),
+    h('section', { class: 'card' }, h('h2', {}, 'Path to the goal'), assumeBox(f), trajectoryChart({ target: f.target, actual: f.actual, ahead, hits: f.hits, from: f.actual[0].date < f.target[0].date ? f.actual[0].date : f.target[0].date, to: goal.date }),
+      h('p', { class: 'small soft' }, `The projection simulates hundreds of versions of your season${on.done && on.gaps ? '' : on.done || on.gaps ? '. One assumption is switched off, so this is kinder than your history' : '. With both assumptions switched off, this is your plan run perfectly'}. Race-day variation and how much you gain from training always count. You haven't trained a year at this mileage before, so the later months rest partly on assumptions.`)),
     oddsCard(f, end, goal), partsCard(f, goal), whatIfCard(f, goal),
     h('section', { class: 'card' }, h('h2', {}, 'Race predictions today'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Race'), h('th', { class: 'n' }, 'Time'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, '80% range'))),
       h('tbody', {}, Object.entries(f.races).map(([k, r]) => h('tr', {}, h('td', {}, K[k]), h('td', { class: 'n' }, h('b', {}, hms(r.sec))), h('td', { class: 'n' }, mmss(r.sec / (METERS[k] / MI))), h('td', { class: 'n' }, `${hms(r.lo)} to ${hms(r.hi)}`))))), h('p', { class: 'small soft' }, 'For a flat course in cool weather.')),
