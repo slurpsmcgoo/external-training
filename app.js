@@ -1,7 +1,7 @@
 // Training log: year, month, week and day views of a plan and the runs in it.
 import { $, DAYS, MI, addDays, addMonths, daysBetween, dow, fmt, h, hms, mean, mmss, monday, n1, now, say, sum, today } from './lib.js';
 import { S, actualMi, detail, disconnect, easyShare, flags, fullWeeks, hasPending, importLog, isSaving, keepConnection, load, miles, past, planDay, planType, plannedMi, queue, recorded, runsIn, save, sessionsIn, span, syncNow, week, weekOf } from './store.js';
-import { lineChart, seasonChart } from './charts.js';
+import { lineChart, seasonChart, trajectoryChart } from './charts.js';
 
 const VERDICT = {
   on: ['✓', 'On target', 'good'], fast: ['▲', 'Faster than target', 'good'], slow: ['▼', 'Slower than target', 'warn'],
@@ -23,7 +23,7 @@ function readHash() {
   view.tab = VIEWS[tab] ? tab : 'week';
   view.date = clamp(/^\d{4}-\d\d-\d\d$/.test(date || '') && !isNaN(Date.parse(date)) ? date : view.date || today());
 }
-const link = (tab, date = view.date) => `#${tab}${['guide', 'settings'].includes(tab) ? '' : `/${clamp(date)}`}`;
+const link = (tab, date = view.date) => `#${tab}${['fitness', 'guide', 'settings'].includes(tab) ? '' : `/${clamp(date)}`}`;
 const go = (tab, date) => { location.hash = link(tab, date); };
 
 // ---- shared pieces -------------------------------------------------------
@@ -65,6 +65,7 @@ function yearView() {
       tile('Weekly average', last4 == null ? '–' : n1(last4), last4 == null ? 'After your first full week' : `Miles, last ${Math.min(4, full.length)} full weeks`),
       tile('Weeks on plan', full.length ? of(close, full.length) : '–', 'At least 90% of the miles'),
       tile('Key sessions', ses.due ? of(ses.hit, ses.due) : '–', 'On target or faster'),
+      S.fitness && h('a', { class: 'tilelink', href: '#fitness' }, tile('Marathon shape', hms(S.fitness.races.marathon.sec), 'Estimated today')),
       tile('Longest run', longest ? n1(longest.mi) : '–', longest ? fmt(longest.date) : '')),
     h('section', { class: 'card' }, h('h2', {}, 'Miles by week'),
       seasonChart(weeks.map((w, i) => ({ plan: plannedMi(span(w.start, 7)), run: actualMi(span(w.start, 7)), race: w.race, label: `Week ${w.n}, ${fmt(w.start)}`, month: (i === 0 || w.start.slice(5, 7) !== weeks[i - 1].start.slice(5, 7)) && fmt(w.start, { month: 'short' }) })), here ? here.n - 1 : -1, (i) => go('week', weeks[i].start))),
@@ -148,7 +149,7 @@ function planCard(date) {
   const check = S.plan.checkpoints.find((c) => c.week === weekOf(date).n && z?.type === 'race');
   return h('section', { class: `card plan t-${planType(date)}` }, h('div', { class: 'small soft' }, TYPE[planType(date)]), h('h2', {}, p.what),
     z?.zone ? h('p', {}, `Target ${range(z)}. `, S.zones[z.zone]?.derived && h('span', { class: 'soft small' }, 'Scaled from your 5K effort, since the plan does not list this pace.'))
-      : z?.type !== 'race' && z?.type !== 'rest' && easy && !z?.hills ? h('p', {}, `Easy pace ${range(easy)}${easy.maxHr ? `, under about ${easy.maxHr} bpm` : ''}.`) : null,
+      : z?.type !== 'race' && z?.type !== 'rest' && easy && !z?.hills ? h('p', {}, `Easy pace ${range(z?.lo ? z : easy)}${easy.maxHr ? `, under about ${easy.maxHr} bpm` : ''}.`) : null,
     check && h('p', {}, h('b', {}, 'Goal: '), check.goal), h('div', {}, sessionNote(date), easyNote(date)),
     reps && h('table', { class: 'reps' }, h('thead', {}, h('tr', {}, h('th', {}, reps.length > 1 ? 'Rep' : 'Block'), h('th', { class: 'n' }, 'Distance'), h('th', { class: 'n' }, 'Time'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, 'Heart rate'))),
       h('tbody', {}, reps.map((r, i) => h('tr', {}, h('td', {}, String(i + 1)), h('td', { class: 'n' }, z.by === 'dist' && z.size < 1600 || z.size === 2000 ? `${r.m} m` : `${(r.m / MI).toFixed(2)} mi`), h('td', { class: 'n' }, hms(r.sec)), h('td', { class: 'n' }, mmss(r.pace)), h('td', { class: 'n' }, r.hr || '–'))))),
@@ -199,11 +200,37 @@ function dayView() {
       field(d, 'effort', 'Effort', { choices: Array.from({ length: 10 }, (_, k) => [k + 1, k === 0 ? '1 Very easy' : k === 9 ? '10 All out' : String(k + 1)]) })), field(d, 'notes', 'Notes', { text: true }))];
 }
 
+// ---- fitness -------------------------------------------------------------
+const K = { '5K': '5K', '10K': '10K', '10 mi': '10 miles', half: 'Half marathon', marathon: 'Marathon' };
+const pct = (x) => `${(x * 100).toFixed(1)}%`;
+function fitnessView() {
+  const f = S.fitness;
+  if (!f) return [h('h1', {}, 'Fitness'), h('p', { class: 'soft' }, 'The estimate appears after the next Garmin sync.')];
+  const now = f.races.marathon, end = f.ahead.at(-1), goal = f.target.at(-1), t = today(), i = f.target.findIndex((x) => x.date > t), a = f.target[i - 1], b = f.target[i];
+  const due = i > 0 ? a.marathon + (daysBetween(a.date, t) / daysBetween(a.date, b.date)) * (b.marathon - a.marathon) : i === 0 ? f.target[0].marathon : goal.marathon, gap = Math.round(now.sec - due);
+  const scale = Object.values(S.paces?.weeks || {}).at(-1)?.scale || 1, names = Object.keys(S.base).filter((n) => S.zones[n]);
+  return [h('h1', {}, 'Fitness'), h('p', { class: 'soft small' }, `From your runs up to ${fmt(f.asOf)}`),
+    h('div', { class: 'tiles' }, tile('Marathon shape today', hms(now.sec), `Likely ${hms(now.lo)} to ${hms(now.hi)}`),
+      tile(i === 0 ? 'Target at the start' : 'Target today', hms(due), gap <= 0 ? `You are ${mmss(-gap)} ahead` : `You are ${mmss(gap)} behind`),
+      tile(`Projected for ${goal.name}`, hms(end.sec), `Likely ${hms(end.lo)} to ${hms(end.hi)}`), tile('Goal', hms(goal.marathon), end.sec > goal.marathon ? `${mmss(end.sec - goal.marathon)} faster than projected` : 'On course')),
+    h('section', { class: 'card' }, h('h2', {}, 'Path to the goal'), trajectoryChart({ target: f.target, actual: f.actual, ahead: f.ahead, hits: f.hits, from: f.actual[0].date < f.target[0].date ? f.actual[0].date : f.target[0].date, to: goal.date }),
+      h('p', { class: 'small soft' }, `The projection assumes ${f.kept >= 0.995 ? 'you run the planned miles' : `you keep running ${Math.round(f.kept * 100)}% of the planned miles, as in the last six weeks`}, and that extra mileage helps as much as it has before: about ${(f.perMile * 10).toFixed(1)} VDOT points for each 10 miles a week. It is much less certain than today's estimate.`)),
+    h('section', { class: 'card' }, h('h2', {}, 'Race predictions today'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Race'), h('th', { class: 'n' }, 'Time'), h('th', { class: 'n' }, 'Pace'), h('th', { class: 'n' }, 'Likely range'))),
+      h('tbody', {}, Object.entries(f.races).map(([k, r]) => h('tr', {}, h('td', {}, K[k]), h('td', { class: 'n' }, h('b', {}, hms(r.sec))), h('td', { class: 'n' }, mmss(r.sec / ({ '5K': 5000, '10K': 10000, '10 mi': 16093.44, half: 21097.5, marathon: 42195 }[k] / MI))), h('td', { class: 'n' }, `${hms(r.lo)} to ${hms(r.hi)}`))))), h('p', { class: 'small soft' }, 'For a flat course in cool weather.')),
+    h('section', { class: 'card' }, h('h2', {}, 'Training paces this week'), h('p', { class: 'small soft' }, scale === 1 ? 'These are the paces in your plan. They move each Monday as your fitness changes, by at most 1% a week. Going more than 3% faster takes an all-out effort to back it up.' : `${pct(Math.abs(1 - scale))} ${scale < 1 ? 'faster' : 'slower'} than the plan started with. They move each Monday, by at most 1% a week.`),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Pace'), h('th', { class: 'n' }, 'Now'), h('th', { class: 'n' }, 'In the plan'))), h('tbody', {}, names.map((n) => h('tr', {}, h('td', {}, n), h('td', { class: 'n' }, h('b', {}, `${mmss(S.zones[n].lo)} to ${mmss(S.zones[n].hi)}`)), h('td', { class: 'n soft' }, `${mmss(S.base[n].lo)} to ${mmss(S.base[n].hi)}`)))))),
+    h('section', { class: 'card' }, h('h2', {}, 'Target path'), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Checkpoint'), h('th', { class: 'n' }, 'Target'), h('th', { class: 'n' }, 'Worth, as a marathon'))), h('tbody', {}, f.target.map((g) => h('tr', {}, h('td', {}, g.name, h('div', { class: 'small soft' }, fmt(g.date))), h('td', { class: 'n' }, hms(g.sec)), h('td', { class: 'n' }, hms(g.marathon)))))),
+      h('p', { class: 'small soft' }, 'Uses standard race equivalents. Your own marathons have run a little slower than those, and your estimate above allows for it.')),
+    h('details', { class: 'card' }, h('summary', {}, h('h2', {}, 'How good is this?')), f.test.model ? h('p', {}, `Each past race was predicted from only the runs before it. Over ${f.test.races.length} races the average miss was ${pct(f.test.model)}. Scaling your previous race missed by ${pct(f.test.last)}.`) : h('p', {}, 'There are not enough past races to test it yet.'),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Race'), h('th', { class: 'n' }, 'Actual'), h('th', { class: 'n' }, 'Predicted'), h('th', { class: 'n' }, 'Miss'))), h('tbody', {}, [...f.test.races].reverse().map((r) => h('tr', {}, h('td', {}, K[r.k], h('div', { class: 'small soft' }, fmt(r.date, { month: 'short', day: 'numeric', year: 'numeric' }))), h('td', { class: 'n' }, hms(r.sec)), h('td', { class: 'n' }, hms(r.model)), h('td', { class: 'n' }, `${r.model > r.sec ? '+' : ''}${pct(r.model / r.sec - 1)}`))))),
+      h('p', { class: 'small soft' }, `Fitness is measured as VDOT, from Daniels and Gilbert's race formulas (yours is ${f.vdot}). Hills use Minetti's energy cost of slopes. Heat uses wet bulb globe temperature, known so far for ${f.withWeather} of ${f.runs} runs. A Kalman filter combines races with pace and heart rate on ordinary runs. Race times here come from your watch, so they can differ a little from official results.`))];
+}
+
 // ---- guide and settings --------------------------------------------------
 function guideView() {
   const derived = Object.values(S.zones).filter((z) => z.derived);
   return [h('h1', {}, 'Guide'),
-    h('section', { class: 'card' }, h('h2', {}, 'Paces'), h('table', {}, h('tbody', {}, S.plan.paces.map(([a, b, c]) => h('tr', {}, h('td', {}, h('b', {}, a), h('br'), b), h('td', { class: 'small' }, c))), derived.map((z) => h('tr', {}, h('td', {}, h('b', {}, z.name), h('br'), `${mmss(z.lo)} to ${mmss(z.hi)}`), h('td', { class: 'small' }, 'Scaled from your 5K effort.')))))),
+    h('section', { class: 'card' }, h('h2', {}, 'Paces'), h('table', {}, h('tbody', {}, S.plan.paces.map(([a, b, c]) => h('tr', {}, h('td', {}, h('b', {}, a), h('br'), S.zones[a] ? `${mmss(S.zones[a].lo)} to ${mmss(S.zones[a].hi)}` : b), h('td', { class: 'small' }, c))), derived.map((z) => h('tr', {}, h('td', {}, h('b', {}, z.name), h('br'), `${mmss(z.lo)} to ${mmss(z.hi)}`), h('td', { class: 'small' }, 'Scaled from your 5K effort.')))))),
     h('section', { class: 'card' }, h('h2', {}, 'Checkpoints'), S.plan.checkpoints.map((c) => {
       const v = S.log.checkpoints[c.id] || {};
       return h('div', { class: 'check' }, h('b', {}, c.name), h('a', { href: link('week', S.plan.weeks[c.week - 1].start) }, `Week ${c.week}`), h('div', { class: 'small' }, c.goal), h('div', { class: 'fields' },
@@ -235,7 +262,7 @@ function settingsView() {
 }
 
 // ---- page ----------------------------------------------------------------
-const VIEWS = { year: ['Year', yearView], month: ['Month', monthView], week: ['Week', weekView], day: ['Day', dayView], guide: ['Guide', guideView], settings: ['Settings', settingsView] };
+const VIEWS = { year: ['Year', yearView], month: ['Month', monthView], week: ['Week', weekView], day: ['Day', dayView], fitness: ['Fitness', fitnessView], guide: ['Guide', guideView], settings: ['Settings', settingsView] };
 function draw() {
   const left = daysBetween(today(), S.plan.race.date);
   document.title = `${VIEWS[view.tab][0]} - ${S.plan.title}`;

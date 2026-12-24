@@ -11,7 +11,7 @@ const local = {
 };
 export const S = {
   conn: local.get(K.conn, null), plan: null, log: { version: 1, days: {}, checkpoints: {} }, pend: local.get(K.pend, { days: {}, checkpoints: {} }),
-  runs: [], byDate: {}, days: {}, sessions: {}, zones: {}, detail: new Map(), sync: null, branch: 'main',
+  runs: [], byDate: {}, days: {}, sessions: {}, zones: {}, fitness: null, paces: null, detail: new Map(), sync: null, branch: 'main',
 };
 export const keepConnection = () => local.set(K.conn, S.conn);
 export const disconnect = () => { local.del(K.conn); local.del(K.pend); };
@@ -82,8 +82,8 @@ export async function importLog(d) {
 
 // ---- loading -------------------------------------------------------------
 async function loadRuns() {
-  const { data } = await readFile('data/runs.json').catch(orElse({}));
-  Object.assign(S, { runs: data.runs || [], sessions: data.sessions || {}, days: data.days || {}, zones: data.zones || {}, byDate: {}, runById: {} });
+  const [{ data }, fit, book] = await Promise.all(['data/runs.json', 'data/fitness.json', 'data/paces.json'].map((f, i) => readFile(f).catch(orElse(i ? null : {}))));
+  Object.assign(S, { fitness: fit.data, paces: book.data, base: data.base || {}, runs: data.runs || [], sessions: data.sessions || {}, days: data.days || {}, zones: data.zones || {}, byDate: {}, runById: {} });
   for (const r of S.runs) { (S.byDate[r.date] ||= []).push(r); S.runById[r.id] = r; }
 }
 async function loadSync() {

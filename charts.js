@@ -1,6 +1,6 @@
 // SVG charts. Each has a hover or focus readout, and a table elsewhere on the
 // page holds the same numbers.
-import { h, svg, n1 } from './lib.js';
+import { daysBetween, fmt, h, hms, svg, n1 } from './lib.js';
 
 const width = (max) => Math.min(document.documentElement.clientWidth - 32, max);
 const ticks = (lo, hi, n) => {
@@ -71,4 +71,31 @@ export function lineChart({ xs, xFmt, xTicks, panels, spans = [], dots, label })
   });
   g.addEventListener('pointerleave', () => { for (const m of [cross, ...pts]) m.setAttribute('visibility', 'hidden'); read.textContent = '\u00a0'; });
   return h('figure', {}, g, read);
+}
+
+// Marathon shape over time: the target path, what training shows, and where it
+// leads. Faster is higher.
+export function trajectoryChart({ target, actual, ahead, hits, from, to }) {
+  const W = width(896), H = W < 500 ? 280 : 340, L = 44, R = 12, T = 12, B = H - 24, days = daysBetween(from, to), X = (d) => L + (daysBetween(from, d) / days) * (W - L - R);
+  const all = [...target.map((x) => x.marathon), ...actual.map((x) => x.sec), ...ahead.flatMap((x) => [x.lo, x.hi])], lo = Math.floor(Math.min(...all) / 300) * 300, hi = Math.ceil(Math.max(...all) / 300) * 300, Y = (s) => T + ((s - lo) / (hi - lo)) * (B - T);
+  const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Estimated marathon time by date: target, actual and projected. The tables below have the same numbers.' });
+  for (let s = lo; s <= hi; s += (hi - lo) > 2400 ? 600 : 300) g.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: Y(s), y2: Y(s) }), svg('text', { x: L - 6, y: Y(s) + 4, 'text-anchor': 'end' }, hms(s).slice(0, 4)));
+  let lastX = -99; for (let d = from.slice(0, 7) + '-01'; d <= to;) { const x = X(d); if (x >= L && x - lastX > 40 && x < W - 24) { g.append(svg('text', { x, y: H - 5 }, fmt(d, { month: 'short' }))); lastX = x; } const n = new Date(d + 'T00:00:00Z'); n.setUTCMonth(n.getUTCMonth() + 1); d = n.toISOString().slice(0, 10); }
+  const path = (pts) => pts.map(([d, s], i) => `${i ? 'L' : 'M'}${X(d).toFixed(1)} ${Y(s).toFixed(1)}`).join('');
+  g.append(svg('path', { class: 'fan', d: path(ahead.map((x) => [x.date, x.lo])) + path([...ahead].reverse().map((x) => [x.date, x.hi])).replace('M', 'L') + 'z' }));
+  g.append(svg('path', { class: 'line goal', d: path(target.map((x) => [x.date, x.marathon])) }), svg('path', { class: 'line lead', d: path(ahead.map((x) => [x.date, x.sec])) }));
+  if (actual.length > 1) g.append(svg('path', { class: 'line', d: path(actual.map((x) => [x.date, x.sec])) }));
+  for (const x of target.slice(1)) g.append(svg('circle', { class: 'dot goal', cx: X(x.date), cy: Y(x.marathon), r: 4 }));
+  for (const x of hits) { const near = actual.reduce((a, b) => (Math.abs(daysBetween(b.date, x.date)) < Math.abs(daysBetween(a.date, x.date)) ? b : a), actual[0]); if (near) g.append(svg('circle', { class: 'racedot', cx: X(x.date), cy: Y(near.sec), r: 5 })); }
+  const cross = svg('line', { class: 'cross', y1: T, y2: B, visibility: 'hidden' }), read = h('div', { class: 'read soft small' }, '\u00a0');
+  g.append(cross);
+  const pick = (list, day) => { for (let i = 1; i < list.length; i++) { const a = daysBetween(from, list[i - 1].date), b = daysBetween(from, list[i].date); if (day >= a && day <= b) { const f = (day - a) / (b - a || 1), v = (k) => list[i - 1][k] + f * (list[i][k] - list[i - 1][k]); return { v }; } } return null; };
+  g.addEventListener('pointermove', (e) => {
+    const b = g.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * W, day = Math.max(0, Math.min(days, Math.round(((x - L) / (W - L - R)) * days)));
+    const px = L + (day / days) * (W - L - R), t = pick(target, day), a = pick(actual, day), p = !a && pick(ahead, day), date = new Date(Date.parse(from + 'T00:00:00Z') + day * 864e5).toISOString().slice(0, 10);
+    cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.setAttribute('visibility', 'visible');
+    read.textContent = [fmt(date), a && `you ${hms(a.v('sec'))}`, p && `projected ${hms(p.v('sec'))} (${hms(p.v('lo'))} to ${hms(p.v('hi'))})`, t && `target ${hms(t.v('marathon'))}`].filter(Boolean).join(', ');
+  });
+  g.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); read.textContent = '\u00a0'; });
+  return h('figure', {}, g, h('div', { class: 'key small' }, h('span', {}, h('i', { class: 'k-run' }), 'You'), h('span', {}, h('i', { class: 'k-lead' }), 'Projected, with likely range'), h('span', {}, h('i', { class: 'k-goal' }), 'Target'), hits.length > 0 && h('span', {}, h('i', { class: 'k-race' }), 'Race')), read);
 }

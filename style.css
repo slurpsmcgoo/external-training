@@ -38,6 +38,9 @@ figure{margin:.5rem 0 0}
 .grid{stroke:var(--line);stroke-width:1}.cross{stroke:var(--soft);stroke-width:1}
 .line{fill:none;stroke:var(--easy);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.dot{fill:var(--easy);stroke:var(--panel);stroke-width:2}
 .line.hr{stroke:var(--race)}.dot.hr{fill:var(--race)}
+.line.goal{stroke:var(--soft);stroke-dasharray:6 4;stroke-width:1.5}.dot.goal{fill:var(--soft)}.line.lead{stroke-dasharray:2 5}.fan{fill:var(--easy);opacity:.13}
+.k-lead{background:color-mix(in srgb,var(--easy) 30%,var(--panel))}.k-goal{background:var(--soft)}
+.tilelink{color:inherit;text-decoration:none}.tilelink .tile{height:100%}.tilelink:hover .small:last-child{text-decoration:underline}
 .band{fill:var(--long);opacity:.2}.span{fill:var(--soft);opacity:.12}
 .key{display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin-top:.5rem}
 .key i{display:inline-block;width:.75rem;height:.75rem;border-radius:3px;margin-right:.4rem;vertical-align:-1px}
